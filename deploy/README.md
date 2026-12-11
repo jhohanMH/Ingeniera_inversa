@@ -117,3 +117,38 @@ ni contra usuarios reales. Ver `DISCLAIMER` del proyecto REA original.
 | La URL del puerto 7681 no abre | No expusiste el puerto HTTP 7681 al crear el pod (Edit Pod → HTTP Ports). |
 | OpenCode no ve el modelo | `ollama list` debe mostrarlo; si no, `ollama pull <MODEL>`. |
 | El agente no usa las herramientas de REA | Confirma que el modelo soporta *tool calling* (Qwen3-Coder sí) y que `mcp.rea` está `enabled` en `~/.config/opencode/opencode.json`. |
+
+---
+
+## Operación diaria (ya desplegado)
+
+**Cada vez que entras (pod encendido):**
+```bash
+source /etc/profile.d/rea-lab.sh      # carga Ghidra/JDK/PATH/modelo
+cp /ruta/a/tu_binario "$REA_LAB"/     # deja el objetivo en /workspace/lab
+cd "$REA_LAB"
+opencode run "Analiza 'tu_binario' con REA: formato, entry point, funciones clave y qué hace, con evidencia."
+```
+En tablet, `opencode run "..."` (headless) es más cómodo que la TUI: imprime el análisis y te devuelve el prompt. Para sesión interactiva: `opencode`.
+
+**Para no gastar (apagar):** pulsa **Stop** en el pod. Se detiene el cobro de GPU
+($0.69/h). Tu **Global volume `/workspace` persiste** (script + modelo de 32 GB +
+binarios).
+
+**Al re-encender** (el disco del contenedor se borra al parar, el volumen no):
+```bash
+bash /workspace/rea-lab.sh
+```
+Reinstala Node/JDK/Ghidra (~2-3 min) y **reutiliza el modelo desde
+`/workspace/rea-lab/models`** (copia local, **sin volver a descargar los 32 GB**).
+En ~5 min estás listo otra vez.
+
+**Pulir REA (opcional, quita los 2 avisos del doctor e instala su "skill"):**
+```bash
+npx -y rea-agents@7.0.0 setup     # elige OpenCode -> aprueba. Di NO a instalar Hopper (ya usas Ghidra).
+```
+
+**Cambiar de modelo:** `MODEL=<tag> bash /workspace/rea-lab.sh` (p. ej.
+`qwen3-coder:30b` para Q4 más ligero), o `ollama pull <tag>`.
+
+**Diagnóstico:** `bash /workspace/rea-lab.sh --check`
