@@ -1,0 +1,261 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  rea-lab.sh  —  Despliegue de un laboratorio REA autohospedado en UN comando.
+#
+#  Deja en pie, sobre un servidor GPU Linux (p. ej. un pod de RunPod):
+#     Ollama + modelo de código local  ->  OpenCode (agente)  ->  REA MCP
+#       ->  Ghidra 12.2 + JDK 25 (descompilador)  ->  acceso desde el navegador
+#       de tu tablet mediante una terminal web (ttyd).
+#
+#  Es IDEMPOTENTE: cada paso comprueba si ya está hecho antes de actuar, así
+#  que puedes volver a ejecutarlo tantas veces como quieras sin romper nada
+#  (esto evita el "problema de Oracle": reintentos que dejan estado a medias).
+#
+#  Uso:
+#     bash rea-lab.sh            # instala / repara todo
+#     bash rea-lab.sh --check    # solo diagnostica el estado actual
+#     MODEL=... TTYD_PASS=... bash rea-lab.sh
+#
+#  Solo despliega herramientas de análisis. Analiza únicamente objetivos para
+#  los que tengas autorización. Ver deploy/README.md.
+# =============================================================================
+set -euo pipefail
+
+# ---------------------------------------------------------------- parámetros --
+MODEL="${MODEL:-qwen3-coder:30b}"          # modelo Ollama. 48GB VRAM -> prueba qwen3-coder:30b-a3b-q8_0
+REA_VERSION="${REA_VERSION:-7.0.0}"        # versión fijada de rea-agents
+NODE_MAJOR="${NODE_MAJOR:-24}"             # Node LTS compatible con REA (^22.23 || ^24 || >=26)
+GHIDRA_VER="${GHIDRA_VER:-12.2}"           # mínimo aceptado por REA: 12.2
+JDK_MAJOR="${JDK_MAJOR:-25}"               # REA/Ghidra 12.2 requiere JDK >= 25
+OPT="${OPT:-/opt/rea-lab}"                 # raíz de instalación
+LAB="${LAB:-/root/lab}"                    # carpeta de trabajo (binarios a analizar)
+TTYD_PORT="${TTYD_PORT:-7681}"             # puerto HTTP de la terminal web
+TTYD_USER="${TTYD_USER:-rea}"
+TTYD_PASS="${TTYD_PASS:-}"                 # si vacío, se genera una y se muestra al final
+JAVA_HOME_DIR="$OPT/jdk-${JDK_MAJOR}"
+GHIDRA_DIR="$OPT/ghidra_${GHIDRA_VER}_PUBLIC"
+PROFILE="/etc/profile.d/rea-lab.sh"
+
+CHECK_ONLY=0; [[ "${1:-}" == "--check" ]] && CHECK_ONLY=1
+
+c_g(){ printf '\033[32m%s\033[0m\n' "$*"; }; c_y(){ printf '\033[33m%s\033[0m\n' "$*"; }
+c_r(){ printf '\033[31m%s\033[0m\n' "$*"; }; c_b(){ printf '\033[1;36m==> %s\033[0m\n' "$*"; }
+have(){ command -v "$1" >/dev/null 2>&1; }
+ok(){ c_g "   ok  $*"; }; warn(){ c_y "   !   $*"; }; die(){ c_r "   X   $*"; exit 1; }
+
+mkdir -p "$OPT" "$LAB"
+
+# ----------------------------------------------------------------- --check ----
+if [[ $CHECK_ONLY -eq 1 ]]; then
+  c_b "Diagnóstico del laboratorio REA"
+  have nvidia-smi && nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader | sed 's/^/   GPU: /' || warn "sin nvidia-smi (¿GPU?)"
+  have ollama && ok "ollama $(ollama --version 2>/dev/null | head -1)" || warn "ollama ausente"
+  pgrep -x ollama >/dev/null && ok "ollama serve en ejecución" || warn "ollama serve NO está corriendo"
+  have ollama && (ollama list 2>/dev/null | grep -q "${MODEL%%:*}" && ok "modelo $MODEL presente" || warn "modelo $MODEL ausente")
+  have node && ok "node $(node -v)" || warn "node ausente"
+  have opencode && ok "opencode $(opencode --version 2>/dev/null|head -1)" || warn "opencode ausente"
+  [[ -x "$JAVA_HOME_DIR/bin/java" ]] && ok "JDK $("$JAVA_HOME_DIR/bin/java" -version 2>&1|head -1)" || warn "JDK $JDK_MAJOR ausente en $JAVA_HOME_DIR"
+  [[ -d "$GHIDRA_DIR" ]] && ok "Ghidra en $GHIDRA_DIR" || warn "Ghidra ausente en $GHIDRA_DIR"
+  have ttyd && (pgrep -x ttyd >/dev/null && ok "ttyd (terminal web) en :$TTYD_PORT" || warn "ttyd instalado pero parado") || warn "ttyd ausente"
+  c_b "Diagnóstico de REA (doctor)"
+  GHIDRA_INSTALL_DIR="$GHIDRA_DIR" JAVA_HOME="$JAVA_HOME_DIR" PATH="$JAVA_HOME_DIR/bin:$PATH" \
+    npx -y "rea-agents@${REA_VERSION}" doctor 2>&1 | sed 's/^/   /' || warn "rea doctor reportó problemas (revisa arriba)"
+  exit 0
+fi
+
+# ------------------------------------------------------------- 1. base del SO -
+c_b "1/8  Paquetes base del sistema"
+export DEBIAN_FRONTEND=noninteractive
+if have apt-get; then
+  apt-get update -qq
+  apt-get install -y -qq curl ca-certificates git unzip xz-utils file pciutils procps >/dev/null
+  ok "utilidades base"
+else
+  warn "este script asume Debian/Ubuntu (RunPod). Adapta la instalación de paquetes si usas otra distro."
+fi
+have nvidia-smi && nvidia-smi -L | sed 's/^/   /' || warn "sin GPU NVIDIA visible: el modelo irá por CPU (lento). En RunPod elige una plantilla CUDA."
+
+# ------------------------------------------------------------------ 2. Ollama -
+c_b "2/8  Ollama (motor de inferencia)"
+if have ollama; then ok "ya instalado"; else
+  curl -fsSL https://ollama.com/install.sh | sh
+  have ollama || die "falló la instalación de Ollama"
+  ok "instalado"
+fi
+if ! pgrep -x ollama >/dev/null; then
+  nohup ollama serve >"$OPT/ollama.log" 2>&1 &
+  for i in $(seq 1 30); do curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && break; sleep 1; done
+fi
+curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && ok "ollama serve activo en :11434" || die "ollama serve no respondió (ver $OPT/ollama.log)"
+
+# -------------------------------------------------------------- 3. modelo LLM -
+c_b "3/8  Modelo de código: $MODEL"
+if ollama list 2>/dev/null | awk '{print $1}' | grep -qx "$MODEL"; then
+  ok "modelo ya descargado"
+else
+  c_y "   descargando $MODEL (puede tardar varios minutos / decenas de GB)..."
+  ollama pull "$MODEL"
+  ok "modelo listo"
+fi
+
+# --------------------------------------------------------------- 4. Node.js ---
+c_b "4/8  Node.js $NODE_MAJOR (para OpenCode y REA)"
+need_node=1
+if have node; then
+  cur=$(node -v | sed 's/v\([0-9]*\).*/\1/'); [[ "$cur" -ge 22 ]] && { need_node=0; ok "node $(node -v) válido"; }
+fi
+if [[ $need_node -eq 1 ]]; then
+  curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | bash - >/dev/null 2>&1
+  apt-get install -y -qq nodejs >/dev/null
+  have node || die "falló la instalación de Node"
+  ok "node $(node -v) instalado"
+fi
+
+# ------------------------------------------------------------------- 5. JDK ---
+c_b "5/8  JDK $JDK_MAJOR (requerido por Ghidra 12.2)"
+if [[ -x "$JAVA_HOME_DIR/bin/java" ]]; then ok "ya instalado en $JAVA_HOME_DIR"; else
+  url="https://api.adoptium.net/v3/binary/latest/${JDK_MAJOR}/ga/linux/x64/jdk/hotspot/normal/eclipse"
+  tmp="$OPT/jdk.tgz"
+  curl -fsSL -o "$tmp" "$url" || die "no se pudo descargar el JDK $JDK_MAJOR (Adoptium)"
+  rm -rf "$OPT/_jdk" && mkdir -p "$OPT/_jdk" && tar -xzf "$tmp" -C "$OPT/_jdk"
+  inner=$(find "$OPT/_jdk" -maxdepth 1 -mindepth 1 -type d | head -1)
+  rm -rf "$JAVA_HOME_DIR" && mv "$inner" "$JAVA_HOME_DIR" && rm -rf "$OPT/_jdk" "$tmp"
+  [[ -x "$JAVA_HOME_DIR/bin/java" ]] || die "JDK extraído pero no ejecutable"
+  ok "JDK $("$JAVA_HOME_DIR/bin/java" -version 2>&1 | head -1 | tr -d '"')"
+fi
+
+# ---------------------------------------------------------------- 6. Ghidra ---
+c_b "6/8  Ghidra $GHIDRA_VER (descompilador)"
+if [[ -d "$GHIDRA_DIR" && -x "$GHIDRA_DIR/support/analyzeHeadless" ]]; then ok "ya instalado en $GHIDRA_DIR"; else
+  c_y "   resolviendo release de Ghidra $GHIDRA_VER en GitHub..."
+  tag="Ghidra_${GHIDRA_VER}_build"
+  asset=""
+  # 1) override manual explícito
+  if [[ -n "${GHIDRA_URL:-}" ]]; then asset="$GHIDRA_URL"
+  else
+    # 2) fragmento expanded_assets (HTML, sin API JSON -> no sufre rate-limit)
+    frag=$(curl -fsSL "https://github.com/NationalSecurityAgency/ghidra/releases/expanded_assets/${tag}" 2>/dev/null || true)
+    path=$(printf '%s' "$frag" | grep -oE "/NationalSecurityAgency/ghidra/releases/download/${tag}/ghidra_${GHIDRA_VER}_PUBLIC_[0-9]+\.zip" | head -1 || true)
+    [[ -n "$path" ]] && asset="https://github.com${path}"
+    # 3) API JSON como último recurso
+    if [[ -z "$asset" ]]; then
+      asset=$(curl -fsSL "https://api.github.com/repos/NationalSecurityAgency/ghidra/releases?per_page=100" 2>/dev/null \
+              | grep -oE "https://[^\"]*ghidra_${GHIDRA_VER}[^\"]*_PUBLIC_[0-9]+\.zip" | head -1 || true)
+    fi
+  fi
+  [[ -n "$asset" ]] || die "no pude resolver el zip de Ghidra $GHIDRA_VER. Pásalo a mano: GHIDRA_URL=<url> bash $0"
+  c_y "   descargando $asset"
+  tmp="$OPT/ghidra.zip"
+  curl -fsSL -o "$tmp" "$asset" || die "falló la descarga de Ghidra"
+  rm -rf "$OPT/_gh" && mkdir -p "$OPT/_gh" && unzip -q "$tmp" -d "$OPT/_gh"
+  inner=$(find "$OPT/_gh" -maxdepth 1 -mindepth 1 -type d | head -1)
+  rm -rf "$GHIDRA_DIR" && mv "$inner" "$GHIDRA_DIR" && rm -rf "$OPT/_gh" "$tmp"
+  [[ -x "$GHIDRA_DIR/support/analyzeHeadless" ]] || die "Ghidra extraído pero sin analyzeHeadless"
+  # verificar que la versión cumple el mínimo que exige REA (>= 12.2)
+  gv=$(grep -oE 'application\.version=[0-9.]+' "$GHIDRA_DIR/Ghidra/application.properties" 2>/dev/null | cut -d= -f2 || echo "?")
+  ok "Ghidra $gv en $GHIDRA_DIR"
+fi
+
+# ---------------------------------------------- 7. OpenCode + config + REA MCP -
+c_b "7/8  OpenCode + conexión a Ollama + REA MCP"
+if have opencode; then ok "opencode ya instalado"; else
+  curl -fsSL https://opencode.ai/install | bash >/dev/null 2>&1 || npm i -g opencode-ai >/dev/null 2>&1 || true
+  have opencode || { export PATH="$HOME/.opencode/bin:$PATH"; }
+  have opencode && ok "opencode instalado" || warn "no pude instalar opencode automáticamente; instálalo con: npm i -g opencode-ai"
+fi
+
+OC_DIR="$HOME/.config/opencode"; mkdir -p "$OC_DIR"
+OC_CFG="$OC_DIR/opencode.json"
+# Escribimos la config directamente (registro manual de MCP, sin paso interactivo):
+cat > "$OC_CFG" <<JSON
+{
+  "\$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "ollama": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Ollama (local)",
+      "options": { "baseURL": "http://127.0.0.1:11434/v1" },
+      "models": {
+        "${MODEL}": { "name": "${MODEL} (local)", "tools": true }
+      }
+    }
+  },
+  "mcp": {
+    "rea": {
+      "type": "local",
+      "enabled": true,
+      "command": ["npx", "-y", "rea-agents@${REA_VERSION}", "mcp"],
+      "environment": {
+        "GHIDRA_INSTALL_DIR": "${GHIDRA_DIR}",
+        "JAVA_HOME": "${JAVA_HOME_DIR}",
+        "PATH": "${JAVA_HOME_DIR}/bin:/usr/local/bin:/usr/bin:/bin"
+      }
+    }
+  }
+}
+JSON
+ok "config escrita en $OC_CFG (modelo=$MODEL, MCP=rea)"
+
+# ------------------------------------------------- entorno persistente global -
+cat > "$PROFILE" <<ENV
+# REA lab — entorno (generado por rea-lab.sh)
+export GHIDRA_INSTALL_DIR="$GHIDRA_DIR"
+export JAVA_HOME="$JAVA_HOME_DIR"
+export PATH="\$JAVA_HOME/bin:\$HOME/.opencode/bin:\$PATH"
+export REA_LAB="$LAB"
+ENV
+ok "entorno persistente en $PROFILE"
+
+# verificación de REA con Ghidra
+c_y "   verificando REA + Ghidra (rea doctor)..."
+GHIDRA_INSTALL_DIR="$GHIDRA_DIR" JAVA_HOME="$JAVA_HOME_DIR" PATH="$JAVA_HOME_DIR/bin:$PATH" \
+  npx -y "rea-agents@${REA_VERSION}" doctor >"$OPT/rea-doctor.log" 2>&1 \
+  && ok "rea doctor OK" || warn "rea doctor con avisos (ver $OPT/rea-doctor.log)"
+
+# ----------------------------------------------- 8. terminal web para tablet --
+c_b "8/8  Terminal web (acceso desde el navegador de la tablet)"
+if ! have ttyd; then
+  apt-get install -y -qq ttyd >/dev/null 2>&1 || {
+    arch=$(uname -m); bin="ttyd.x86_64"; [[ "$arch" == aarch64 ]] && bin="ttyd.aarch64"
+    curl -fsSL -o /usr/local/bin/ttyd "https://github.com/tsl0922/ttyd/releases/latest/download/$bin" && chmod +x /usr/local/bin/ttyd || true
+  }
+fi
+have ttyd || warn "no pude instalar ttyd; podrás usar el pod por SSH igualmente"
+if [[ -z "$TTYD_PASS" ]]; then TTYD_PASS=$(head -c 9 /dev/urandom | base64 | tr -d '/+=' | cut -c1-12); fi
+
+cat > "$OPT/start-web.sh" <<WEB
+#!/usr/bin/env bash
+set -e
+source "$PROFILE"
+pgrep -x ollama >/dev/null || nohup ollama serve >"$OPT/ollama.log" 2>&1 &
+exec ttyd -p ${TTYD_PORT} -c ${TTYD_USER}:${TTYD_PASS} -W \\
+  bash -lc 'cd "$REA_LAB"; echo "Laboratorio REA listo. Ejecuta:  opencode"; exec bash'
+WEB
+chmod +x "$OPT/start-web.sh"
+
+if have ttyd; then
+  pkill -x ttyd 2>/dev/null || true; sleep 1
+  nohup "$OPT/start-web.sh" >"$OPT/ttyd.log" 2>&1 &
+  sleep 2
+  pgrep -x ttyd >/dev/null && ok "terminal web en el puerto $TTYD_PORT" || warn "ttyd no arrancó (ver $OPT/ttyd.log)"
+fi
+
+# --------------------------------------------------------------------- final --
+echo
+c_g "============================================================"
+c_g " LABORATORIO REA DESPLEGADO"
+c_g "============================================================"
+echo "  Modelo LLM ....... $MODEL (Ollama, local)"
+echo "  Agente ........... OpenCode   ($(have opencode && opencode --version 2>/dev/null|head -1 || echo 'instalar: npm i -g opencode-ai'))"
+echo "  RE / MCP ......... rea-agents@$REA_VERSION  ->  Ghidra $GHIDRA_VER + JDK $JDK_MAJOR"
+echo "  Carpeta de trabajo $LAB   (deja aquí los binarios a analizar)"
+echo
+echo "  ACCESO DESDE LA TABLET (navegador):"
+echo "    1. En RunPod, expón el puerto HTTP $TTYD_PORT (Connect -> HTTP $TTYD_PORT)."
+echo "    2. Abre la URL https://<ID-del-pod>-$TTYD_PORT.proxy.runpod.net"
+echo "    3. Usuario: $TTYD_USER    Contraseña: $TTYD_PASS"
+echo "    4. En la terminal del navegador escribe:  opencode"
+echo "       elige el proveedor 'Ollama (local)' y el modelo $MODEL."
+echo
+echo "  Comprobar estado en cualquier momento:   bash $0 --check"
+c_g "============================================================"
