@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rex-re"
+version = "1.0.0"
+description = "REX: Reverse Engineering eXtreme — motor de ingeniería inversa autocontenido, CLI y servidor MCP para agentes."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = []
+
+[project.optional-dependencies]
+disasm = ["capstone>=5"]
+emu = ["unicorn>=2", "capstone>=5"]
+full = ["capstone>=5", "unicorn>=2"]
+dev = ["pytest>=7", "capstone>=5", "unicorn>=2"]
+
+[project.scripts]
+rex = "rex.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["rex*"]
+
+[tool.setuptools.package-data]
+rex = ["rules/*.toml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
