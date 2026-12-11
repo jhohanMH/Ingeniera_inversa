@@ -203,6 +203,7 @@ OC_CFG="$OC_DIR/opencode.json"
 cat > "$OC_CFG" <<JSON
 {
   "\$schema": "https://opencode.ai/config.json",
+  "model": "ollama/${MODEL}",
   "provider": {
     "ollama": {
       "npm": "@ai-sdk/openai-compatible",
