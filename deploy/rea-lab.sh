@@ -49,6 +49,7 @@ else
 fi
 OLLAMA_MODELS="${OLLAMA_MODELS:-$OPT/models}"   # store de modelos de Ollama
 export OLLAMA_MODELS
+REA_LAB="$LAB"                             # usado por la terminal web (start-web.sh)
 TTYD_PORT="${TTYD_PORT:-7681}"             # puerto HTTP de la terminal web
 TTYD_USER="${TTYD_USER:-rea}"
 TTYD_PASS="${TTYD_PASS:-}"                 # si vacío, se genera una y se muestra al final
