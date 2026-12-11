@@ -27,13 +27,25 @@ REA_VERSION="${REA_VERSION:-7.0.0}"        # versión fijada de rea-agents
 NODE_MAJOR="${NODE_MAJOR:-24}"             # Node LTS compatible con REA (^22.23 || ^24 || >=26)
 GHIDRA_VER="${GHIDRA_VER:-12.2}"           # mínimo aceptado por REA: 12.2
 JDK_MAJOR="${JDK_MAJOR:-25}"               # REA/Ghidra 12.2 requiere JDK >= 25
-# Persistencia: si hay un volumen montado en /workspace (sobrevive a parar y
-# arrancar el pod), instalamos ahí para NO re-descargar el modelo (~20-32 GB)
-# en cada reinicio. Sin volumen, caemos a /opt (disco efímero del contenedor).
+# Almacenamiento: el store de Ollama y los ejecutables de Ghidra/JDK NECESITAN
+# permisos (chmod/ejecución). Algunos volúmenes de red de RunPod ("Global
+# volume") NO permiten chmod -> rompen Ollama y los binarios. Por eso probamos
+# si /workspace soporta chmod: si NO, instalamos en disco local (chmod-safe) y
+# dejamos en /workspace solo los binarios a analizar (que no requieren chmod).
+LOCAL_ROOT="${LOCAL_ROOT:-/root/rea-lab}"
+PREV_MODELS="/workspace/rea-lab/models"          # descarga previa a reutilizar
+CHMOD_OK=0
 if [[ -d /workspace && -w /workspace ]]; then
+  _t="/workspace/.rea_chmod_test.$$"
+  if touch "$_t" 2>/dev/null && chmod 755 "$_t" 2>/dev/null; then CHMOD_OK=1; fi
+  rm -f "$_t" 2>/dev/null || true
+fi
+if [[ $CHMOD_OK -eq 1 ]]; then
   OPT="${OPT:-/workspace/rea-lab}"; LAB="${LAB:-/workspace/lab}"; PERSIST=1
 else
-  OPT="${OPT:-/opt/rea-lab}"; LAB="${LAB:-/root/lab}"; PERSIST=0
+  OPT="${OPT:-$LOCAL_ROOT}"
+  if [[ -d /workspace && -w /workspace ]]; then LAB="${LAB:-/workspace/lab}"; else LAB="${LAB:-/root/lab}"; fi
+  PERSIST=0
 fi
 OLLAMA_MODELS="${OLLAMA_MODELS:-$OPT/models}"   # store de modelos de Ollama
 export OLLAMA_MODELS
@@ -56,7 +68,7 @@ mkdir -p "$OPT" "$LAB" "$OLLAMA_MODELS"
 # ----------------------------------------------------------------- --check ----
 if [[ $CHECK_ONLY -eq 1 ]]; then
   c_b "Diagnóstico del laboratorio REA"
-  [[ $PERSIST -eq 1 ]] && ok "persistencia: SÍ (modelos en $OLLAMA_MODELS, sobreviven al reinicio)" || warn "persistencia: NO (/workspace no montado; el modelo se re-descarga al reiniciar)"
+  [[ $PERSIST -eq 1 ]] && ok "persistencia modelo: SÍ ($OLLAMA_MODELS, sobrevive al reinicio)" || warn "persistencia modelo: NO ($OLLAMA_MODELS en disco local; se re-descarga si PARAS el pod. Para persistir usa un volumen que permita chmod, tipo Volume disk)"
   have nvidia-smi && nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader | sed 's/^/   GPU: /' || warn "sin nvidia-smi (¿GPU?)"
   have ollama && ok "ollama $(ollama --version 2>/dev/null | head -1)" || warn "ollama ausente"
   pgrep -x ollama >/dev/null && ok "ollama serve en ejecución" || warn "ollama serve NO está corriendo"
@@ -91,20 +103,31 @@ if have ollama; then ok "ya instalado"; else
   have ollama || die "falló la instalación de Ollama"
   ok "instalado"
 fi
-if ! pgrep -x ollama >/dev/null; then
-  nohup ollama serve >"$OPT/ollama.log" 2>&1 &
-  for i in $(seq 1 30); do curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && break; sleep 1; done
-fi
-curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && ok "ollama serve activo en :11434" || die "ollama serve no respondió (ver $OPT/ollama.log)"
+# Reiniciamos serve para que use el OLLAMA_MODELS actual (una ejecución previa
+# pudo arrancarlo apuntando a otra ruta, p.ej. el volumen de red).
+pkill -x ollama 2>/dev/null || true; sleep 1
+nohup ollama serve >"$OPT/ollama.log" 2>&1 &
+for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && break; sleep 1; done
+curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && ok "ollama serve activo en :11434 (modelos en $OLLAMA_MODELS)" || die "ollama serve no respondió (ver $OPT/ollama.log)"
 
 # -------------------------------------------------------------- 3. modelo LLM -
 c_b "3/8  Modelo de código: $MODEL"
 if ollama list 2>/dev/null | awk '{print $1}' | grep -qx "$MODEL"; then
   ok "modelo ya descargado"
 else
-  c_y "   descargando $MODEL (puede tardar varios minutos / decenas de GB)..."
-  ollama pull "$MODEL"
-  ok "modelo listo"
+  # Reutilizar una descarga previa (p.ej. del volumen de red que falló por chmod)
+  # copiándola a un disco que SÍ permite permisos, para no bajar los GB otra vez.
+  if [[ "$OLLAMA_MODELS" != "$PREV_MODELS" && -d "$PREV_MODELS/blobs" ]]; then
+    c_y "   reutilizando descarga previa ($PREV_MODELS) -> $OLLAMA_MODELS (copia local, sin volver a bajar)..."
+    mkdir -p "$OLLAMA_MODELS"; cp -a "$PREV_MODELS/." "$OLLAMA_MODELS/" 2>/dev/null || true
+  fi
+  c_y "   preparando $MODEL (descarga/verificación; puede tardar varios minutos)..."
+  ollama pull "$MODEL" || true
+  if ollama list 2>/dev/null | awk '{print $1}' | grep -qx "$MODEL"; then
+    ok "modelo listo"
+  else
+    die "no se pudo registrar el modelo $MODEL (revisa espacio en disco y permisos del store $OLLAMA_MODELS)"
+  fi
 fi
 
 # --------------------------------------------------------------- 4. Node.js ---
@@ -255,8 +278,8 @@ echo
 c_g "============================================================"
 c_g " LABORATORIO REA DESPLEGADO"
 c_g "============================================================"
-[[ $PERSIST -eq 1 ]] && echo "  Persistencia ..... SÍ  (/workspace: modelo y herramientas sobreviven a parar/arrancar el pod)" \
-                      || echo "  Persistencia ..... NO  (disco efímero: al PARAR el pod se re-descarga el modelo. Monta volumen en /workspace)"
+[[ $PERSIST -eq 1 ]] && echo "  Persistencia ..... SÍ  (/workspace permite chmod: modelo y herramientas persisten)" \
+                      || echo "  Persistencia ..... PARCIAL (binarios en $LAB persisten; modelo/herramientas en disco local, se rehacen si PARAS el pod — tu Global volume no permite chmod. Para persistir el modelo usa un Volume disk)"
 echo "  Modelo LLM ....... $MODEL (Ollama, local, en $OLLAMA_MODELS)"
 echo "  Agente ........... OpenCode   ($(have opencode && opencode --version 2>/dev/null|head -1 || echo 'instalar: npm i -g opencode-ai'))"
 echo "  RE / MCP ......... rea-agents@$REA_VERSION  ->  Ghidra $GHIDRA_VER + JDK $JDK_MAJOR"
