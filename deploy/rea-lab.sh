@@ -27,8 +27,16 @@ REA_VERSION="${REA_VERSION:-7.0.0}"        # versión fijada de rea-agents
 NODE_MAJOR="${NODE_MAJOR:-24}"             # Node LTS compatible con REA (^22.23 || ^24 || >=26)
 GHIDRA_VER="${GHIDRA_VER:-12.2}"           # mínimo aceptado por REA: 12.2
 JDK_MAJOR="${JDK_MAJOR:-25}"               # REA/Ghidra 12.2 requiere JDK >= 25
-OPT="${OPT:-/opt/rea-lab}"                 # raíz de instalación
-LAB="${LAB:-/root/lab}"                    # carpeta de trabajo (binarios a analizar)
+# Persistencia: si hay un volumen montado en /workspace (sobrevive a parar y
+# arrancar el pod), instalamos ahí para NO re-descargar el modelo (~20-32 GB)
+# en cada reinicio. Sin volumen, caemos a /opt (disco efímero del contenedor).
+if [[ -d /workspace && -w /workspace ]]; then
+  OPT="${OPT:-/workspace/rea-lab}"; LAB="${LAB:-/workspace/lab}"; PERSIST=1
+else
+  OPT="${OPT:-/opt/rea-lab}"; LAB="${LAB:-/root/lab}"; PERSIST=0
+fi
+OLLAMA_MODELS="${OLLAMA_MODELS:-$OPT/models}"   # store de modelos de Ollama
+export OLLAMA_MODELS
 TTYD_PORT="${TTYD_PORT:-7681}"             # puerto HTTP de la terminal web
 TTYD_USER="${TTYD_USER:-rea}"
 TTYD_PASS="${TTYD_PASS:-}"                 # si vacío, se genera una y se muestra al final
@@ -43,11 +51,12 @@ c_r(){ printf '\033[31m%s\033[0m\n' "$*"; }; c_b(){ printf '\033[1;36m==> %s\033
 have(){ command -v "$1" >/dev/null 2>&1; }
 ok(){ c_g "   ok  $*"; }; warn(){ c_y "   !   $*"; }; die(){ c_r "   X   $*"; exit 1; }
 
-mkdir -p "$OPT" "$LAB"
+mkdir -p "$OPT" "$LAB" "$OLLAMA_MODELS"
 
 # ----------------------------------------------------------------- --check ----
 if [[ $CHECK_ONLY -eq 1 ]]; then
   c_b "Diagnóstico del laboratorio REA"
+  [[ $PERSIST -eq 1 ]] && ok "persistencia: SÍ (modelos en $OLLAMA_MODELS, sobreviven al reinicio)" || warn "persistencia: NO (/workspace no montado; el modelo se re-descarga al reiniciar)"
   have nvidia-smi && nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader | sed 's/^/   GPU: /' || warn "sin nvidia-smi (¿GPU?)"
   have ollama && ok "ollama $(ollama --version 2>/dev/null | head -1)" || warn "ollama ausente"
   pgrep -x ollama >/dev/null && ok "ollama serve en ejecución" || warn "ollama serve NO está corriendo"
@@ -203,6 +212,7 @@ export GHIDRA_INSTALL_DIR="$GHIDRA_DIR"
 export JAVA_HOME="$JAVA_HOME_DIR"
 export PATH="\$JAVA_HOME/bin:\$HOME/.opencode/bin:\$PATH"
 export REA_LAB="$LAB"
+export OLLAMA_MODELS="$OLLAMA_MODELS"
 ENV
 ok "entorno persistente en $PROFILE"
 
@@ -245,7 +255,9 @@ echo
 c_g "============================================================"
 c_g " LABORATORIO REA DESPLEGADO"
 c_g "============================================================"
-echo "  Modelo LLM ....... $MODEL (Ollama, local)"
+[[ $PERSIST -eq 1 ]] && echo "  Persistencia ..... SÍ  (/workspace: modelo y herramientas sobreviven a parar/arrancar el pod)" \
+                      || echo "  Persistencia ..... NO  (disco efímero: al PARAR el pod se re-descarga el modelo. Monta volumen en /workspace)"
+echo "  Modelo LLM ....... $MODEL (Ollama, local, en $OLLAMA_MODELS)"
 echo "  Agente ........... OpenCode   ($(have opencode && opencode --version 2>/dev/null|head -1 || echo 'instalar: npm i -g opencode-ai'))"
 echo "  RE / MCP ......... rea-agents@$REA_VERSION  ->  Ghidra $GHIDRA_VER + JDK $JDK_MAJOR"
 echo "  Carpeta de trabajo $LAB   (deja aquí los binarios a analizar)"
