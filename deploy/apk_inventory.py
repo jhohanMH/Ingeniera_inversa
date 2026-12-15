@@ -184,6 +184,19 @@ def aapt_tree(package, program):
         return root
 
 
+def manifest_counts(root):
+    counts = Counter()
+    for element in root:
+        if element.tag in ("uses-permission", "uses-permission-sdk-23"):
+            counts["permissions"] += 1
+    for element in root.findall("./application/*"):
+        if element.tag in COMPONENTS:
+            counts[element.tag] += 1
+            if element.get(ANDROID + "exported") in ("true", "1"):
+                counts["exported"] += 1
+    return counts
+
+
 def binary_manifest(data, work):
     aapt = os.getenv("REA_AAPT2", shutil.which("aapt2"))
     jadx = shutil.which("jadx")
@@ -194,31 +207,49 @@ def binary_manifest(data, work):
         package = root / "app.apk"
         with zipfile.ZipFile(package, "w") as apk:
             apk.writestr(MANIFEST, data)
+        primary = None
         if aapt:
             try:
-                return aapt_tree(package, aapt), "AAPT2"
+                primary = aapt_tree(package, aapt)
             except (subprocess.SubprocessError, OSError, ValueError):
                 if not jadx:
                     return None, "AAPT2 falló y falta JADX CLI"
-        try:
-            timeout = int(os.getenv("JADX_TIMEOUT", "2400"))
-            if not 0 < timeout <= 86400:
-                raise ValueError
-            subprocess.run(
-                [jadx, "-q", "--no-src", "-d", str(root), str(package)],
-                cwd=root,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=timeout,
-                check=True,
-            )
-            output = root / "resources" / MANIFEST
-            if output.is_symlink() or output.resolve() != output or not output.is_file():
-                return None, "JADX sin manifiesto"
-            with output.open("rb") as decoded:
-                return parse_xml(decoded.read(MAX_MANIFEST + 1), "JADX CLI")
-        except (subprocess.SubprocessError, OSError, ValueError):
-            return None, "JADX falló o excedió su tiempo"
+        if not jadx:
+            return primary, "AAPT2"
+
+        # Si la CLI ya está instalada, conservar sus recuentos auxiliares y
+        # contrastar las declaraciones sin sumarlas dos veces.
+        secondary, status = jadx_tree(package, jadx)
+        if primary is None:
+            return secondary, status
+        if secondary is None:
+            return primary, f"AAPT2 ({status})"
+        if manifest_counts(primary) != manifest_counts(secondary):
+            return primary, "Discrepancia AAPT2/JADX en los recuentos. Se informa AAPT2"
+        return secondary, "JADX CLI y AAPT2 coinciden en los recuentos"
+
+
+def jadx_tree(package, jadx):
+    root = package.parent
+    try:
+        timeout = int(os.getenv("JADX_TIMEOUT", "2400"))
+        if not 0 < timeout <= 86400:
+            raise ValueError
+        subprocess.run(
+            [jadx, "-q", "--no-src", "-d", str(root), str(package)],
+            cwd=root,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout,
+            check=True,
+        )
+        output = root / "resources" / MANIFEST
+        if output.is_symlink() or output.resolve() != output or not output.is_file():
+            return None, "JADX sin manifiesto"
+        with output.open("rb") as decoded:
+            return parse_xml(decoded.read(MAX_MANIFEST + 1), "JADX CLI")
+    except (subprocess.SubprocessError, OSError, ValueError):
+        return None, "JADX falló o excedió su tiempo"
 
 
 def decode_manifest(file, work):
@@ -284,15 +315,8 @@ class Inventory:
         if root is None:
             return
         self.counts["decoded"] += 1
-        for element in root:
-            if element.tag in ("uses-permission", "uses-permission-sdk-23"):
-                self.manifests["permissions"] += 1
-        for element in root.findall("./application/*"):
-            if element.tag in COMPONENTS:
-                self.manifests[element.tag] += 1
-                if element.get(ANDROID + "exported") in ("true", "1"):
-                    self.manifests["exported"] += 1
-        if status == "JADX CLI":
+        self.manifests.update(manifest_counts(root))
+        if status.startswith("JADX CLI"):
             for element in root.iter():
                 for value in element.attrib.values():
                     observe(value.encode(), self.jadx)

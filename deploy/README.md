@@ -51,7 +51,10 @@ respaldo. Para tareas largas y diagnóstico consulta el [manual](MANUAL.md).
   Usa `TMPDIR` en almacenamiento local con espacio suficiente.
 - Para XML binario se usa [AAPT2](https://developer.android.com/tools/aapt2)
   de [Google Maven](https://dl.google.com/dl/android/maven2/com/android/tools/build/aapt2/maven-metadata.xml),
-  versión estable `9.5.3-16666295`. Si falta o falla se intenta `jadx` CLI.
+  versión estable `9.5.3-16666295`. Si está en el PATH,
+  [JADX CLI](https://github.com/skylot/jadx/releases/tag/v1.5.7) permite
+  contrastar los recuentos sin duplicarlos y sirve de respaldo si falla AAPT2.
+  Si difieren se conserva el recuento de AAPT2 y se advierte en `apk_diag.txt`.
   Solo reciben un APK temporal con el manifiesto. Si no se consigue
   decodificar, se declara la limitación. El JAR headless MCP no es la CLI.
   No se ejecuta el APK.

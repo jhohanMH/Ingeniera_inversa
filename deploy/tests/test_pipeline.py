@@ -330,6 +330,32 @@ nexus-analyze && nexus-report
         self.command("analyze-apk.sh")
         self.assertIn("explícito: 1", self.inventory("direct")["exported.txt"])
 
+    def test_compare_manifest_counts_and_preserve_primary_on_jadx_failure(self):
+        self.stub(
+            "aapt2",
+            """echo 'E: manifest (line=1)'
+echo '  E: application (line=2)'
+echo '    E: service (line=3)'""",
+        )
+        self.package_path.write_bytes(package({MANIFEST: b"AXML"}))
+        for component, expected in (("service", "coinciden"), ("activity", "Discrepancia")):
+            self.stub(
+                "jadx",
+                f"""mkdir "$4/resources"
+echo '<manifest><application><{component}/></application></manifest>' > "$4/resources/AndroidManifest.xml"
+""",
+            )
+            self.command("analyze-apk.sh")
+            files = self.inventory("direct")
+            self.assertIn(expected, files["apk_diag.txt"])
+            self.assertIn("service: 1", files["components.txt"])
+            self.assertIn("activity: 0", files["components.txt"])
+        self.stub("jadx", "exit 1")
+        self.command("analyze-apk.sh")
+        files = self.inventory("direct")
+        self.assertIn("JADX falló", files["apk_diag.txt"])
+        self.assertIn("service: 1", files["components.txt"])
+
     def test_invalid_decoder_falls_back_without_publishing_raw_output(self):
         self.stub("aapt2", "echo NO_PUBLICAR; exit 1")
         self.stub("jadx", "echo NO_PUBLICAR; exit 1")
