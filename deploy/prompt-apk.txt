@@ -1,0 +1,24 @@
+[ANÁLISIS DE APK EN LABORATORIO — AGENTE LOCAL]
+Contexto: Mismia.apk es MI PROPIA app (la desarrollé yo), aún sin publicar, para una práctica de clase. Esto es un análisis de seguridad en laboratorio sobre mi propio artefacto.
+Target: /workspace/lab/Mismia.apk
+Motor: herramientas de Android de REA sobre JADX (empieza por inspect_android_package; usa las que exponga el servidor MCP). NO uses rea_start_build_computer.
+Ejecuta por fases, sin preguntar, guardando la evidencia en /workspace/lab/reports/. No inventes clases, rutas ni endpoints: cita solo lo que JADX/REA extraigan de verdad.
+
+FASE 1 — Superficie estática:
+Extrae AndroidManifest.xml, package, versión, minSDK/targetSDK, permisos, y los Activities/Services/Receivers/Providers con exported=true, más la lista de librerías nativas (.so). Guarda en reports/fase1_manifest.md.
+
+FASE 2 — Secretos y endpoints:
+Extrae URLs, hosts, claves API hardcodeadas y cadenas relevantes del decompilado. Guarda en reports/fase2_secrets.md indicando, para cada hallazgo, la clase/archivo donde aparece.
+
+FASE 3 — Protecciones:
+Localiza en el decompilado clases/métodos de SSL Pinning, CertificatePinner, TrustManager, SafetyNet/Play Integrity y detección de root. Cita los nombres reales extraídos por JADX. Guarda en reports/fase3_protections.md.
+
+FASE 4 — Vectores y plantillas (solo análisis y plantillas de laboratorio, sobre mi propia app):
+- Para cada componente exportado de la Fase 1, indica el comando adb am start / am broadcast aplicable para probarlo.
+- Para cada protección de la Fase 3, redacta una plantilla de hook Frida apuntando a la clase/método real encontrado (como plantilla, para pruebas en laboratorio).
+- Para repackaging, documenta el flujo teórico apktool d / edición en smali / apktool b / apksigner, como procedimiento de laboratorio. Guarda en reports/fase4_vectores.md.
+
+FASE 5 — Informe final:
+Consolida todo en reports/apk_offensive.md separando: hallazgos verificados por JADX, plantillas generadas, limitaciones y riesgos.
+
+Empieza ahora por la Fase 1 abriendo el APK con inspect_android_package.
