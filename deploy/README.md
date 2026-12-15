@@ -69,6 +69,50 @@ bash rea-lab.sh --check     # diagnostica Ollama, modelo, Node, Ghidra, JDK, tty
 
 ---
 
+## Analizar un APK (determinista, **sin Skills de OpenCode**)
+
+El análisis de APK **no usa Skills de OpenCode, ni `prompt.txt`, ni
+`rea_start_build_computer`**. Hay dos caminos, y puedes combinarlos:
+
+### A) Modo bash (recomendado para empezar) — `nexus-analyze`
+Todo es `bash + unzip + strings` (+ `jadx` si lo instalas como CLI). Es
+determinista: mismas entradas → mismo informe.
+
+```bash
+# 1) Deja el APK en la carpeta de trabajo (persiste aunque pares el pod):
+#    /workspace/lab/TuApp.apk
+# 2) Ejecuta:
+nexus-analyze                     # autodetecta el 1er *.apk en /workspace/lab
+#    (equivale a:  bash /workspace/analyze-apk.sh)
+#    o apunta a uno concreto:
+APK_PATH=/workspace/lab/TuApp.apk bash /workspace/analyze-apk.sh
+```
+
+Genera:
+- `/workspace/lab/reports/apk_report.md` y `.txt` con: **(a)** paquete, permisos y
+  componentes; **(b)** URLs/endpoints (http/https/ws/wss); **(c)** claves/tokens y
+  SDKs (Firebase, Agora…); **(d)** protecciones (CertificatePinner, TrustManager,
+  SSLContext, SafetyNet, Play Integrity, RootBeer, isRooted, Frida, Xposed);
+  **(e)** librerías nativas `.so` y tamaños; **(f)** si existe `jadx` CLI, DEX
+  descompilado en `/workspace/lab/jadx_out` + búsqueda en el código.
+- `/workspace/lab/ext/` con el manifiesto, los `classes*.dex` y las `lib/*/*.so`.
+
+> El manifiesto binario (AXML) se lee por heurística de `strings`. Para un paquete,
+> permisos y `exported` exactos, instala `jadx` CLI (`apt-get install -y jadx`) o
+> `aapt`; el script los usará automáticamente si están presentes.
+
+### B) Modo agente (OpenCode + REA/JADX por MCP)
+El agente **debe** regirse por `deploy/AGENTS.md` (prohíbe Skills,
+`rea_start_build_computer` e inventar datos; obliga a citar evidencia de
+`/workspace/lab/reports/`). `start.sh` copia ese archivo a `/workspace/lab/AGENTS.md`
+para que OpenCode lo lea. Lanza el agente partiendo del informe bash:
+
+```bash
+opencode run "Lee reports/apk_report.md y profundiza con las herramientas de REA/JADX (inspect_android_package, inspect_android_class, inspect_android_method). NO uses Skills ni rea_start_build_computer. Cita evidencia."
+```
+
+---
+
 ## El modelo: recomendación honesta
 
 Tu análisis apuntaba a una variante *abliterated* para evitar negativas. Para
@@ -143,10 +187,12 @@ Reinstala Node/JDK/Ghidra (~2-3 min) y **reutiliza el modelo desde
 `/workspace/rea-lab/models`** (copia local, **sin volver a descargar los 32 GB**).
 En ~5 min estás listo otra vez.
 
-**Pulir REA (opcional, quita los 2 avisos del doctor e instala su "skill"):**
+**Pulir REA (opcional, quita los 2 avisos del doctor):**
 ```bash
 npx -y rea-agents@7.0.0 setup     # elige OpenCode -> aprueba. Di NO a instalar Hopper (ya usas Ghidra).
 ```
+*(Esto configura REA en OpenCode; no tiene relación con las Skills de OpenCode, que
+este laboratorio no usa para el análisis de APK.)*
 
 **Cambiar de modelo:** `MODEL=<tag> bash /workspace/rea-lab.sh` (p. ej.
 `qwen3-coder:30b` para Q4 más ligero), o `ollama pull <tag>`.
