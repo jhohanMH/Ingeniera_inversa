@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 
-from rex.core.binview import BinView
+from rex.core.binview import BinView, BoundsError
 from rex.core.model import BinaryModel, Import, Section, Symbol
 
 MACHINE = {0x14C: "x86", 0x8664: "x86_64", 0x1C0: "arm", 0x1C4: "arm", 0xAA64: "arm64",
@@ -116,7 +116,7 @@ def _imports(view, m, dirs, rva2off, is64, image_base):
     for i in range(4096):
         try:
             oft, _ts, _fwd, name_rva, ft = view.unpack("<IIIII", off + i * 20)
-        except Exception:
+        except BoundsError:
             break
         if not (oft or name_rva or ft):
             break
@@ -131,7 +131,7 @@ def _imports(view, m, dirs, rva2off, is64, image_base):
         for j in range(65536):
             try:
                 val = view.u64(toff + j * step) if is64 else view.u32(toff + j * step)
-            except Exception:
+            except BoundsError:
                 break
             if val == 0:
                 break
@@ -154,7 +154,7 @@ def _delay_imports(view, m, dirs, rva2off, is64, image_base):
     for i in range(512):
         try:
             _attr, name_rva, _hmod, iat_rva, int_rva, *_ = view.unpack("<IIIIIIII", off + i * 32)
-        except Exception:
+        except BoundsError:
             break
         if not name_rva:
             break
@@ -235,7 +235,7 @@ def _debug(view, m, dirs, rva2off):
     if off is None:
         return
     for i in range(dirs["debug"][1] // 28):
-        _ch, _ts, _ma, _mi, typ, size, _rva, ptr = view.unpack("<IIHHIIII", off + i * 28)
+        _ch, _ts, _ma, _mi, typ, _size, _rva, ptr = view.unpack("<IIHHIIII", off + i * 28)
         if typ == 2 and view.slice(ptr, 4) == b"RSDS":
             guid = view.slice(ptr + 4, 16)
             age = view.u32(ptr + 20)
@@ -331,8 +331,7 @@ def imphash(m: BinaryModel) -> str | None:
             continue
         lib = imp.library.lower()
         for ext in (".dll", ".ocx", ".sys"):
-            if lib.endswith(ext):
-                lib = lib[: -len(ext)]
+            lib = lib.removesuffix(ext)
         name = imp.name.lower()
         if imp.ordinal is not None and name.startswith("ord"):
             name = f"ord{imp.ordinal}"

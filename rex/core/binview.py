@@ -20,7 +20,7 @@ class BinView:
         self.path = path
 
     @classmethod
-    def open(cls, path: str) -> "BinView":
+    def open(cls, path: str) -> BinView:
         size = os.path.getsize(path)
         with open(path, "rb") as fh:
             if size == 0:

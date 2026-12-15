@@ -1,9 +1,7 @@
 """Parser ELF completo en Python puro (32/64 bits, LE/BE)."""
 from __future__ import annotations
 
-import struct
-
-from rex.core.binview import BinView
+from rex.core.binview import BinView, BoundsError
 from rex.core.model import BinaryModel, Import, Section, Symbol
 
 EM = {
@@ -49,7 +47,7 @@ def parse(view: BinView) -> BinaryModel:
                 p_type, p_flags, p_off, p_va, _pa, p_filesz, p_memsz, _al = view.unpack(e + "IIQQQQQQ", off)
             else:
                 p_type, p_off, p_va, _pa, p_filesz, p_memsz, p_flags, _al = view.unpack(e + "IIIIIIII", off)
-        except Exception:
+        except BoundsError:
             m.warnings.append(f"program header {i} truncado")
             break
         phdrs.append((p_type, p_flags, p_off, p_va, p_filesz, p_memsz))
@@ -76,7 +74,7 @@ def parse(view: BinView) -> BinaryModel:
                 sh = view.unpack(e + "IIQQQQIIQQ", off)
             else:
                 sh = view.unpack(e + "IIIIIIIIII", off)
-        except Exception:
+        except BoundsError:
             if shoff:
                 m.warnings.append(f"section header {i} truncado")
             break
@@ -84,7 +82,7 @@ def parse(view: BinView) -> BinaryModel:
     strtab_off = shdrs[shstrndx][4] if shdrs and shstrndx < len(shdrs) else None
     named = []
     for sh in shdrs:
-        nm, stype, sflags, addr, off, size, link, info, _align, entsize = sh
+        nm, stype, sflags, addr, off, size, link, _info, _align, entsize = sh
         name = view.cstr(strtab_off + nm) if strtab_off is not None else ""
         named.append((name, sh))
         if stype == 0:
@@ -111,7 +109,7 @@ def parse(view: BinView) -> BinaryModel:
                     st_name, st_info, _other, st_shndx, st_value, st_size = view.unpack(e + "IBBHQQ", so)
                 else:
                     st_name, st_value, st_size, st_info, _other, st_shndx = view.unpack(e + "IIIBBH", so)
-            except Exception:
+            except BoundsError:
                 break
             sname = view.cstr(stroff + st_name, 1024) if st_name else ""
             names.append(sname)
@@ -120,9 +118,8 @@ def parse(view: BinView) -> BinaryModel:
             if not sname:
                 continue
             if st_shndx == 0:  # indefinido → import
-                if stype == SHT_DYNSYM and styp in (0, 1, 2):
-                    if not any(i.name == sname for i in m.imports):
-                        m.imports.append(Import(name=sname.split("@")[0]))
+                if stype == SHT_DYNSYM and styp in (0, 1, 2) and not any(i.name == sname for i in m.imports):
+                    m.imports.append(Import(name=sname.split("@")[0]))
                 continue
             kind = {1: "object", 2: "func", 10: "func"}.get(styp)
             if kind is None:
@@ -206,10 +203,10 @@ def _resolve_plt(view, m, named, shdrs, sym_by_index, is64, e, mach):
         ro = off + j * entsize
         if is64:
             r_off, r_info = view.unpack(e + "QQ", ro)
-            sym, typ = r_info >> 32, r_info & 0xFFFFFFFF
+            sym = r_info >> 32
         else:
             r_off, r_info = view.unpack(e + "II", ro)
-            sym, typ = r_info >> 8, r_info & 0xFF
+            sym = r_info >> 8
         nm = names[sym] if sym < len(names) else ""
         slots.append((nm.split("@")[0], r_off))
     plt_sec = by_name.get(".plt.sec")

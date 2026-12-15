@@ -5,7 +5,7 @@ import os
 import zipfile
 from dataclasses import dataclass
 
-from rex.core.binview import BinView
+from rex.core.binview import BinView, BoundsError
 
 
 @dataclass
@@ -116,7 +116,7 @@ def _looks_like_asar(view: BinView) -> bool:
         hsize = view.u32(4)
         jlen = view.u32(12)
         return 16 + jlen <= len(view) and view.slice(16, 9).startswith(b'{"files"') and hsize >= jlen
-    except Exception:
+    except BoundsError:
         return False
 
 
@@ -131,7 +131,7 @@ def _detect_zip(view: BinView) -> Detection:
 
             with zipfile.ZipFile(io.BytesIO(bytes(view.data))) as zf:
                 names = set(zf.namelist())
-    except Exception:
+    except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError, EOFError):
         return Detection("zip", "Archivo ZIP (no legible)", "archive", 0.6)
     if "AndroidManifest.xml" in names:
         if any(n.startswith("classes") and n.endswith(".dex") for n in names):
