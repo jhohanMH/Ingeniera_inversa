@@ -119,14 +119,18 @@ Evidencia cruda en `/workspace/lab/ext/` (manifiesto, `classes*.dex`, `lib/*/*.s
 > En el Pod, JADX está como **MCP headless** (no CLI): la descompilación completa la hace
 > el agente de REA/JADX vía `nexus-report`.
 
-### `nexus-report` — informe final con el agente (sin Skills)
-Lanza OpenCode en modo **no interactivo** con el prompt preinstalado en
-`/workspace/lab/agent_prompt.txt` (lo crea si no existe; puedes editarlo). El agente
-lee `reports/` y `jadx_out/`, confirma con las herramientas MCP de **REA/JADX** los
-componentes exported reales, protecciones, endpoints propios vs. SDKs, secretos reales
-e IL2CPP/nativos, y redacta **`/workspace/lab/reports/final.md`** con evidencia citada
-y plantillas PoC de **laboratorio** (Frida/ADB/repackaging teóricos, sin ejecutar ataques
-externos). Las reglas están en `deploy/AGENTS.md` (prohíbe Skills y `rea_start_build_computer`).
+### `nexus-report` — informe final (Ollama directo, **sin tool-calling**)
+Redacta **`/workspace/lab/reports/final.md`**. Método principal: `generate-report.py`
+**lee él mismo** los reportes de `reports/`, los inyecta como contexto y llama a **Ollama**
+(`/api/generate`, `stream=false`, **sin herramientas**). Así se evita el bug del modelo
+local, que en OpenCode no interactivo "filtra" las llamadas a herramientas como texto
+(`<function=read>…</tool_call>`) y dejaba `final.md` lleno de XML.
+
+- La salida se limpia (ANSI, spinners y cualquier `<function=…>`/`<tool_call>`).
+- **Respaldo**: si falla, intenta OpenCode con el prompt de `agent_prompt.txt`; si eso
+  tampoco deja `final.md`, lo recupera del log descartando los bloques de tool-call.
+- Es un informe de **laboratorio** (PoC Frida/ADB/repackaging teóricas, sin ataques externos).
+- Modelo configurable: `OLLAMA_MODEL=ollama/<tag> nexus-report` (por defecto, el local).
 
 Al terminar, **apaga el Pod** (RunPod → **Stop**) para dejar de pagar GPU; `/workspace`
 persiste (scripts, modelo y `lab/`).

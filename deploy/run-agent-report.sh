@@ -87,58 +87,73 @@ PROMPT_EOF
 }
 install_prompt
 
-if ! have opencode; then
-  c_y "OpenCode no está instalado/en PATH. No puedo lanzar el agente."
-  c_y "Arranca el laboratorio con:  source /workspace/start.sh   y reintenta."
-  exit 1
-fi
-
 cd "$LAB" || exit 1
-c_b "==> Lanzando OpenCode (no interactivo) para generar $FINAL ..."
-MODEL_ARG=(); [ -n "${OPENCODE_MODEL:-}" ] && MODEL_ARG=(-m "$OPENCODE_MODEL")
 
-# Captura stdout+stderr al log (y a un temporal). tee preserva lo que salga por consola.
-TMPLOG="$(mktemp)"
-: > "$RUNLOG"
-opencode run "${MODEL_ARG[@]}" "$(cat "$PROMPT")" > >(tee -a "$RUNLOG" "$TMPLOG") 2>&1 || true
-wait 2>/dev/null || true
-
-# Limpia ruido (ANSI, spinners, cajas, líneas de build/tool-call) de un log a stdout.
-clean_log(){ # $1=logfile
+# Quita bloques de tool-call filtrados como texto (python3 si está; si no, pasa igual).
+strip_tools(){
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import sys,re;d=sys.stdin.read();d=re.sub(r"<function=.*?</function>","",d,flags=re.S);d=re.sub(r"<tool_call>.*?</tool_call>","",d,flags=re.S);d=re.sub(r"<function=[^>]*>","",d);d=re.sub(r"</?tool_call>","",d);d=re.sub(r"</?function[^>]*>","",d);d=re.sub(r"<\|[^>]*\|>","",d);sys.stdout.write(d)' 2>/dev/null
+  else
+    cat
+  fi
+}
+# Limpia ruido (ANSI, spinners, cajas, build, y tool-calls filtrados como texto).
+clean_log(){ # $1=logfile  -> stdout
   sed -E 's/\x1b\[[0-9;?]*[ -/]*[@-~]//g' "$1" 2>/dev/null \
     | tr -d '\r' \
+    | strip_tools \
     | grep -avE '^[[:space:]]*(⏺|⎿|●|○|◍|◌|⣾|⣽|⣻|⢿|⡿|⣟|⣯|⣷|▌|│|┃|╭|╮|╰|╯|├|└|┌|┐|┼|┤|─|━)' \
-    | grep -aviE '^[[:space:]]*(building|compil|installing|downloading|fetching|loading|tool[ _-]?call|tool_use|running tool|invoking|thinking\b|esc to interrupt|press esc|tokens?:|cost:|context:|session:|model:|@ai-sdk|opencode v|^\s*\^C)' \
+    | grep -aviE '^[[:space:]]*(building|compil|installing|downloading|fetching|loading|tool[ _-]?call|tool_use|running tool|invoking|thinking\b|esc to interrupt|press esc|tokens?:|cost:|context:|session:|model:|@ai-sdk|opencode v)' \
     | sed '/^[[:space:]]*$/{N;/^[[:space:]]*\n[[:space:]]*$/D}'
 }
 
+# ---------------------------------------------------------------------------
+# MÉTODO PRINCIPAL: generate-report.py (Ollama directo, SIN tool-calling)
+# ---------------------------------------------------------------------------
+GENPY=""
+for c in "$SELF_DIR/generate-report.py" "/workspace/generate-report.py" "$LAB/generate-report.py"; do
+  [ -f "$c" ] && { GENPY="$c"; break; }
+done
+PYBIN="$(command -v python3 || command -v python || true)"
+
+if [ -n "$GENPY" ] && [ -n "$PYBIN" ]; then
+  c_b "==> Generando informe con Ollama directo (sin tool-calling): $GENPY"
+  REA_LAB="$LAB" "$PYBIN" "$GENPY" 2>&1 | tee "$RUNLOG" || true
+else
+  c_y "No encuentro generate-report.py o python3; paso al método de respaldo (OpenCode)."
+fi
+
+# ---------------------------------------------------------------------------
+# FALLBACK 1: OpenCode no interactivo (solo si el método principal no dejó final.md)
+# ---------------------------------------------------------------------------
+if [ ! -s "$FINAL" ] && have opencode; then
+  c_y "==> Respaldo: lanzando OpenCode (no interactivo)..."
+  MODEL_ARG=(); [ -n "${OPENCODE_MODEL:-}" ] && MODEL_ARG=(-m "$OPENCODE_MODEL")
+  opencode run "${MODEL_ARG[@]}" "$(cat "$PROMPT")" >>"$RUNLOG" 2>&1 || true
+fi
+
+# ---------------------------------------------------------------------------
+# FALLBACK 2: recuperar desde el log (descartando bloques <function=...>/</tool_call>)
+# ---------------------------------------------------------------------------
 echo
 if [ -s "$FINAL" ]; then
   c_g "============================================================"
   c_g " INFORME FINAL GENERADO"
   c_g "============================================================"
   echo "  $FINAL"
-  echo "  (log del agente: $RUNLOG)"
+  echo "  (log: $RUNLOG)"
   c_g "============================================================"
 else
-  # Red de seguridad: reconstruir final.md desde la salida del agente.
-  c_y "El agente no escribió $FINAL; lo recupero desde la salida de consola..."
+  c_y "No se escribió $FINAL; intento recuperarlo desde el log (limpiando tool-calls)..."
   RECOV="$(clean_log "$RUNLOG")"
   if [ -n "$(printf '%s' "$RECOV" | tr -d '[:space:]')" ]; then
-    {
-      echo "# Informe final (recuperado de la salida del agente)"
-      echo
-      echo "> El agente imprimió el análisis por consola en lugar de escribir el archivo."
-      echo "> Contenido recuperado automáticamente de \`agent_run.log\` (limpiado)."
-      echo "> Para una versión escrita por el agente, relanza: \`nexus-report\`."
-      echo
-      printf '%s\n' "$RECOV"
-    } > "$FINAL"
-    c_g "Recuperado -> $FINAL"
-    echo "  (log completo: $RUNLOG)"
+    { echo "# Informe final (recuperado de la salida del agente)"; echo
+      echo "> Recuperado de \`agent_run.log\` tras descartar llamadas a herramientas filtradas."
+      echo "> Para regenerar limpio, revisa que Ollama responda y relanza: \`nexus-report\`."; echo
+      printf '%s\n' "$RECOV"; } > "$FINAL"
+    c_g "Recuperado -> $FINAL  (log: $RUNLOG)"
   else
-    c_y "No hubo salida aprovechable del agente. Revisa el log: $RUNLOG"
-    c_y "Recuerda: el agente NO debe usar Skills ni rea_start_build_computer (ver AGENTS.md)."
+    c_y "No hubo salida aprovechable. Revisa el log: $RUNLOG"
+    c_y "Comprueba que Ollama responde:  curl -s http://localhost:11434/api/tags | head"
   fi
 fi
-rm -f "$TMPLOG" 2>/dev/null || true

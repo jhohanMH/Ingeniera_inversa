@@ -28,11 +28,11 @@ if [ -f /etc/profile.d/rea-lab.sh ]; then
 
   # --- Instalar scripts del pipeline de APK (SIN Skills de OpenCode) ----------
   # Copia los scripts a /workspace (si se ejecuta desde el repo) y AGENTS.md al LAB.
-  for f in AGENTS.md analyze-apk.sh run-agent-report.sh agent_prompt.txt; do
+  for f in AGENTS.md analyze-apk.sh run-agent-report.sh agent_prompt.txt generate-report.py; do
     src="$SELF_DIR/$f"; dst="/workspace/$f"
     [ -f "$src" ] && [ "$src" != "$dst" ] && [ -w /workspace ] && cp -f "$src" "$dst" 2>/dev/null || true
   done
-  chmod +x /workspace/analyze-apk.sh /workspace/run-agent-report.sh 2>/dev/null || true
+  chmod +x /workspace/analyze-apk.sh /workspace/run-agent-report.sh /workspace/generate-report.py 2>/dev/null || true
   # AGENTS.md donde OpenCode lo lee (el LAB), para que NUNCA use Skills ni build_computer.
   for a in /workspace/AGENTS.md "$SELF_DIR/AGENTS.md"; do
     [ -f "$a" ] && [ -n "${REA_LAB:-}" ] && [ -w "${REA_LAB:-/nonexistent}" ] && { cp -f "$a" "$REA_LAB/AGENTS.md" 2>/dev/null; break; }

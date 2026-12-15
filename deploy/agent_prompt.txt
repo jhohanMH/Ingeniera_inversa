@@ -9,6 +9,9 @@ SALIDA (OBLIGATORIO, léelo primero):
   solo por consola: el entregable es el archivo final.md escrito en disco.
 - NO hagas preguntas de seguimiento ni ofrezcas "profundizar" o "continuar"; entrega
   únicamente el informe Markdown final y termina.
+- NUNCA escribas la sintaxis de llamada a herramientas como texto (p. ej.
+  `<function=...>`, `</tool_call>`, `<tool_call>`): o ejecutas la herramienta de verdad,
+  o continúas sin ella. Esas etiquetas JAMÁS deben aparecer en el informe.
 
 REGLAS (obligatorias):
 - NO uses Skills de OpenCode (no existe "lab" ni "android_reverse_engineering"); si
