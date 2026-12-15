@@ -28,7 +28,7 @@ if [ -f /etc/profile.d/rea-lab.sh ]; then
 
   # --- Instalar scripts del pipeline de APK (SIN Skills de OpenCode) ----------
   # Copia los scripts a /workspace (si se ejecuta desde el repo) y AGENTS.md al LAB.
-  for f in AGENTS.md analyze-apk.sh run-agent-report.sh; do
+  for f in AGENTS.md analyze-apk.sh run-agent-report.sh agent_prompt.txt; do
     src="$SELF_DIR/$f"; dst="/workspace/$f"
     [ -f "$src" ] && [ "$src" != "$dst" ] && [ -w /workspace ] && cp -f "$src" "$dst" 2>/dev/null || true
   done
