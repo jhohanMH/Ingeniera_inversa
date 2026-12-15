@@ -21,6 +21,9 @@
 set -euo pipefail
 
 KEY_FILE="${VENICE_KEY_FILE:-/workspace/.venice_key}"
+# Compatibilidad: si no está el fichero por defecto pero sí /workspace/venice.key
+# (la ruta que usó otra guía), úsalo.
+[[ ! -s "$KEY_FILE" && -s "/workspace/venice.key" ]] && KEY_FILE="/workspace/venice.key"
 MODEL_FILE="${VENICE_MODEL_FILE:-/workspace/.venice_model}"
 BASE="${VENICE_BASE:-https://api.venice.ai/api/v1}"
 
