@@ -320,6 +320,9 @@ fi
   fi
 } >> "$DIAG"
 
+# estado legible por deep-apk.sh (rutas absolutas)
+{ echo "APK=$APK"; echo "BASE_APK=${BASE_APK:-}"; echo "MODE=$MODE"; echo "EXT=$EXT"; } > "$REPORTS/.analyze_state"
+
 : > "$MD"
 B(){ printf '%s\n' "$*" >> "$MD"; }
 FEN(){ B '```'; if [ -n "$1" ]; then printf '%s\n' "$1" >> "$MD"; else echo "(sin coincidencias)" >> "$MD"; fi; B '```'; B ''; }

@@ -110,6 +110,25 @@ Genera en `/workspace/lab/reports/`:
 > permisos y `exported` exactos, instala `jadx` CLI (`apt-get install -y jadx`) o
 > `aapt`; el script los usará automáticamente si están presentes.
 
+### A-bis) Análisis profundo — `nexus-deep`
+Amplía el modo bash con descompilación y extracción avanzada (más lento; úsalo
+cuando `nexus-analyze` ya te dio el mapa):
+
+```bash
+nexus-deep                        # usa el APK ya resuelto por nexus-analyze
+#    (equivale a:  bash /workspace/deep-apk.sh)
+```
+- **Instala/verifica `jadx` CLI** (apt o release oficial de GitHub). Si no hay red
+  o Java, continúa solo con `strings`. Desactívalo con `JADX_INSTALL=0`.
+- Con jadx: descompila el APK base (`--no-res`) a `/workspace/lab/jadx_out` y genera
+  `manifest_decoded.txt`, `exported.txt` (componentes `exported="true"`),
+  `endpoints_jadx.txt`, `secrets_jadx.txt`, `protections_jadx.txt`.
+- **Unity IL2CPP**: si detecta `libil2cpp.so` / `global-metadata.dat`, los copia a
+  `/workspace/lab/ext/il2cpp/`; ejecuta **Il2CppDumper** si está disponible
+  (`il2cpp_dump.cs`), y siempre vuelca `il2cpp_strings.txt`.
+- `native_strings.txt`: `strings -n 6` de las librerías nativas relevantes
+  (Agora, Firebase, Flutter, OpenSSL…).
+
 ### B) Modo agente (OpenCode + REA/JADX por MCP)
 El agente **debe** regirse por `deploy/AGENTS.md` (prohíbe Skills,
 `rea_start_build_computer` e inventar datos; obliga a citar evidencia de

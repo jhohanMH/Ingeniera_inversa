@@ -26,20 +26,23 @@ if [ -f /etc/profile.d/rea-lab.sh ]; then
   source /etc/profile.d/rea-lab.sh
   [ -n "$REA_LAB" ] && cd "$REA_LAB"
 
-  # --- Comando 'nexus-analyze': análisis de APK SIN Skills de OpenCode --------
-  # Localiza analyze-apk.sh (junto a este script, o en /workspace, o en el LAB).
-  APK_SCRIPT=""
-  for c in "$SELF_DIR/analyze-apk.sh" /workspace/analyze-apk.sh "${REA_LAB:-/workspace/lab}/analyze-apk.sh"; do
-    [ -f "$c" ] && { APK_SCRIPT="$c"; break; }
-  done
-  if [ -n "$APK_SCRIPT" ]; then
+  # --- Comandos 'nexus-analyze' (rápido) y 'nexus-deep' (profundo) ------------
+  # Análisis de APK SIN Skills de OpenCode. Localiza cada script junto a este
+  # fichero, en /workspace o en el LAB, y lo expone como comando.
+  _install_cmd(){  # $1=nombre_comando  $2=nombre_script.sh
+    local found=""
+    for c in "$SELF_DIR/$2" "/workspace/$2" "${REA_LAB:-/workspace/lab}/$2"; do
+      [ -f "$c" ] && { found="$c"; break; }
+    done
+    [ -n "$found" ] || return 0
     if [ -w /usr/local/bin ] 2>/dev/null; then
-      printf '#!/usr/bin/env bash\nexec bash "%s" "$@"\n' "$APK_SCRIPT" > /usr/local/bin/nexus-analyze
-      chmod +x /usr/local/bin/nexus-analyze
+      printf '#!/usr/bin/env bash\nexec bash "%s" "$@"\n' "$found" > "/usr/local/bin/$1"
+      chmod +x "/usr/local/bin/$1"
     fi
-    # alias también en esta sesión (por si /usr/local/bin no es escribible)
-    alias nexus-analyze="bash '$APK_SCRIPT'"
-  fi
+    alias "$1=bash '$found'"   # también en esta sesión, por si /usr/local/bin no es escribible
+  }
+  _install_cmd nexus-analyze analyze-apk.sh
+  _install_cmd nexus-deep    deep-apk.sh
 
   # Copia las reglas del agente (AGENTS.md) donde OpenCode las lee (el LAB),
   # para que NUNCA use Skills ni rea_start_build_computer.
@@ -54,8 +57,9 @@ if [ -f /etc/profile.d/rea-lab.sh ]; then
   echo "  Carpeta .... ${REA_LAB:-/workspace/lab}  (deja aquí tus binarios)"
   echo "------------------------------------------------------------"
   echo "  Analizar un APK (determinista, SIN Skills de OpenCode):"
-  echo "    1) Pon el .apk en ${REA_LAB:-/workspace/lab}"
-  echo "    2) nexus-analyze            # genera reports/apk_report.md"
+  echo "    1) Pon el .apk/.xapk/.apks en ${REA_LAB:-/workspace/lab}"
+  echo "    2) nexus-analyze            # rápido: reports/apk_report.md + *.txt"
+  echo "    3) nexus-deep               # profundo: jadx, IL2CPP, strings nativas"
   echo
   echo "  Analizar un binario nativo con el agente:"
   echo "    opencode run \"Analiza 'archivo' con REA: formato, entry point"
