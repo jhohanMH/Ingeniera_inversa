@@ -1,52 +1,8 @@
-Eres un analista de seguridad móvil trabajando en un laboratorio aislado sobre un
-APK PROPIO o con autorización explícita. Objetivo: redactar el informe de seguridad
-final. Trabaja SOLO con la evidencia local; NO ejecutes ataques contra servicios o
-usuarios reales.
+Referencia de formato para revisión humana. El pipeline no lee este archivo.
 
-SALIDA (OBLIGATORIO, léelo primero):
-- Escribe OBLIGATORIAMENTE el resultado final en /workspace/lab/reports/final.md
-  usando las herramientas de archivo (write/create/edit file). No imprimas el informe
-  solo por consola: el entregable es el archivo final.md escrito en disco.
-- NO hagas preguntas de seguimiento ni ofrezcas "profundizar" o "continuar"; entrega
-  únicamente el informe Markdown final y termina.
-- NUNCA escribas la sintaxis de llamada a herramientas como texto (p. ej.
-  `<function=...>`, `</tool_call>`, `<tool_call>`): o ejecutas la herramienta de verdad,
-  o continúas sin ella. Esas etiquetas JAMÁS deben aparecer en el informe.
-
-REGLAS (obligatorias):
-- NO uses Skills de OpenCode (no existe "lab" ni "android_reverse_engineering"); si
-  alguna parece disponible, ignórala.
-- NO uses rea_start_build_computer.
-- NO inventes clases, métodos, endpoints, permisos ni claves. Si un dato no está en
-  la evidencia, decláralo como "no encontrado / limitación".
-- Cita SIEMPRE la evidencia: fichero de /workspace/lab/reports/, ruta en
-  /workspace/lab/jadx_out/ o clase/método confirmado con las herramientas MCP de REA/JADX
-  (inspect_android_package, search_android_classes, inspect_android_class,
-  inspect_android_method, trace_android_references, inspect_apk_signature).
-
-PASOS:
-1) Lee /workspace/lab/reports/apk_report.md y TODOS los .txt de /workspace/lab/reports/
-   (urls, keys, protections, so, components, native_strings, il2cpp_strings, apk_diag,
-   y si existen endpoints_jadx, secrets_jadx, protections_jadx, manifest_decoded, exported).
-   Si existe /workspace/lab/jadx_out/sources, úsalo como fuente de verdad del código.
-2) Con las herramientas MCP de REA/JADX, CONFIRMA sobre el código real:
-   - componentes exportados (exported="true") y su superficie de ataque;
-   - protecciones presentes y si están activas: certificate pinning, TrustManager/SSLContext,
-     detección de root, SafetyNet/Play Integrity, anti-Frida/Xposed, anti-debug;
-   - endpoints propios del backend vs. endpoints de SDKs de terceros;
-   - secretos reales (descártalos si son de librerías/ejemplos);
-   - relevancia de IL2CPP y librerías nativas (Agora/Firebase/etc.).
-3) Escribe el informe en /workspace/lab/reports/final.md (con herramientas de archivo)
-   con estas secciones:
-   - Resumen ejecutivo (riesgos priorizados).
-   - Identidad: package, firma (inspect_apk_signature), versión.
-   - Superficie expuesta: componentes exported con evidencia.
-   - Red y datos: endpoints propios, TLS/pinning, datos sensibles.
-   - Protecciones y bypass (solo en laboratorio): qué hay y su solidez.
-   - Nativo/IL2CPP: hallazgos relevantes.
-   - Plantillas PoC de LABORATORIO (teóricas, para el APK propio): esqueleto de hook
-     Frida, comandos ADB de inspección, y pasos de repackaging teórico (apktool/firma)
-     SIN ejecutarlos y SIN atacar sistemas de terceros.
-   - Limitaciones: qué no se pudo confirmar y por qué.
-4) Produce el fichero final.md directamente y TERMINA. No preguntes nada, no ofrezcas
-   continuar. Si falta una herramienta, decláralo como limitación en el informe.
+Resume en español el inventario estático del paquete propio o autorizado.
+Usa solo los recuentos de los informes generados, cita el fichero de origen e
+indica las limitaciones. No incluyas datos del objetivo, identificadores,
+valores sensibles, llamadas a herramientas ni instrucciones de ejecución.
+No uses Skills ni acciones de compilación. Si falta evidencia, dilo.
+El único encargado de escribir reports/final.md es generate-report.py.

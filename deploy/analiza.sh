@@ -1,27 +1,14 @@
 #!/usr/bin/env bash
-# =============================================================================
-#  analiza.sh — Lanza un análisis de REA leyendo el prompt desde un archivo,
-#  para no tener que escribir comandos largos en el teclado del móvil.
-#
-#  Uso:
-#    1) Escribe tu pregunta (cómodo, en Jupyter) en:  /workspace/lab/pregunta.txt
-#    2) Ejecuta:  bash /workspace/analiza.sh
-#
-#  Opcional: pásale otro archivo de prompt:  bash /workspace/analiza.sh otra.txt
-# =============================================================================
-[ -f /etc/profile.d/rea-lab.sh ] && . /etc/profile.d/rea-lab.sh
-LAB="${REA_LAB:-/workspace/lab}"
-PROMPT_FILE="${1:-$LAB/pregunta.txt}"
-
-if [ ! -f "$PROMPT_FILE" ]; then
-  echo "No existe el archivo de prompt: $PROMPT_FILE"
-  echo "Crea '$LAB/pregunta.txt' (por ejemplo en Jupyter Lab) con tu pregunta y vuelve a ejecutar."
-  exit 1
-fi
-
-cd "$LAB" || exit 1
-echo "==> Lanzando REA con el prompt de: $PROMPT_FILE"
-echo "---"
-cat "$PROMPT_FILE"
-echo "---"
-opencode run "$(cat "$PROMPT_FILE")"
+# Atajo para el móvil. Solo acepta un paquete local, nunca un archivo de instrucciones.
+set -euo pipefail
+dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+# Conservar el mismo bloqueo entre los dos procesos. Una segunda sesión
+# no puede sustituir el inventario justo antes de generar el informe.
+lab=${REA_LAB:-/workspace/lab}
+[[ -d "$lab" && ! -L "$lab" && "$lab/" != */private/* ]] ||
+  { echo "Directorio del laboratorio no válido." >&2; exit 1; }
+exec 9< "$lab"
+flock -n 9 || { echo "No se pudo bloquear el laboratorio." >&2; exit 1; }
+export REA_SESSION_LOCK=9
+bash "$dir/analyze-apk.sh" "$@"
+exec bash "$dir/run-agent-report.sh"

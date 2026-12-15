@@ -1,78 +1,60 @@
 #!/usr/bin/env bash
-# =============================================================================
-#  start.sh — Arranque diario del laboratorio REA (un solo comando).
-#
-#  Re-arma las herramientas (reutilizando el modelo, sin re-descargarlo),
-#  carga el entorno en tu terminal y te deja listo para analizar.
-#
-#  IMPORTANTE: úsalo con 'source', NO con 'bash':
-#      source /workspace/start.sh
-#  (así el entorno queda cargado en la terminal donde estás)
-# =============================================================================
-
-# Modelo que tienes desplegado (abliterado, con tool-calling). Cambia la línea
-# solo si usas otro. Si tienes clave de Venice, ésta manda sobre el local.
-REA_MODEL="${MODEL:-brianmatzelle/qwen3-coder-heretic:30b}"
-
-# Carpeta donde viven estos scripts (para localizar analyze-apk.sh y AGENTS.md).
-SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"
-
-echo "==> Armando el laboratorio REA (reutiliza el modelo; no lo vuelve a bajar)..."
-echo "    Si el pod venía DETENIDO, esto tarda ~5 min. Si ya estaba armado, pocos segundos."
-MODEL="$REA_MODEL" bash /workspace/rea-lab.sh
-
-if [ -f /etc/profile.d/rea-lab.sh ]; then
-  # shellcheck source=/dev/null
-  source /etc/profile.d/rea-lab.sh
-  [ -n "$REA_LAB" ] && cd "$REA_LAB"
-
-  # --- Instalar scripts del pipeline de APK (SIN Skills de OpenCode) ----------
-  # Copia los scripts a /workspace (si se ejecuta desde el repo) y AGENTS.md al LAB.
-  for f in AGENTS.md analyze-apk.sh run-agent-report.sh agent_prompt.txt generate-report.py; do
-    src="$SELF_DIR/$f"; dst="/workspace/$f"
-    [ -f "$src" ] && [ "$src" != "$dst" ] && [ -w /workspace ] && cp -f "$src" "$dst" 2>/dev/null || true
-  done
-  chmod +x /workspace/analyze-apk.sh /workspace/run-agent-report.sh /workspace/generate-report.py 2>/dev/null || true
-  # AGENTS.md donde OpenCode lo lee (el LAB), para que NUNCA use Skills ni build_computer.
-  for a in /workspace/AGENTS.md "$SELF_DIR/AGENTS.md"; do
-    [ -f "$a" ] && [ -n "${REA_LAB:-}" ] && [ -w "${REA_LAB:-/nonexistent}" ] && { cp -f "$a" "$REA_LAB/AGENTS.md" 2>/dev/null; break; }
-  done
-
-  # Comandos cortos: nexus-analyze (bash determinista) y nexus-report (agente -> final.md)
-  _install_cmd(){  # $1=comando  $2=script.sh
-    local found=""
-    for c in "/workspace/$2" "$SELF_DIR/$2" "${REA_LAB:-/workspace/lab}/$2"; do
-      [ -f "$c" ] && { found="$c"; break; }
-    done
-    [ -n "$found" ] || return 0
-    if [ -w /usr/local/bin ] 2>/dev/null; then
-      printf '#!/usr/bin/env bash\nexec bash "%s" "$@"\n' "$found" > "/usr/local/bin/$1"
-      chmod +x "/usr/local/bin/$1"
-    fi
-    alias "$1=bash '$found'"   # también en esta sesión, por si /usr/local/bin no es escribible
-  }
-  _install_cmd nexus-analyze analyze-apk.sh
-  _install_cmd nexus-report  run-agent-report.sh
-
-  echo
-  echo "============================================================"
-  echo "  LABORATORIO REA LISTO"
-  echo "  Modelo ..... $REA_MODEL"
-  echo "  Carpeta .... ${REA_LAB:-/workspace/lab}  (deja aquí tus binarios)"
-  echo "------------------------------------------------------------"
-  echo "  Analizar un APK (SIN Skills de OpenCode):"
-  echo "    1) Pon el .apk/.xapk/.apks en ${REA_LAB:-/workspace/lab}"
-  echo "    2) nexus-analyze            # bash determinista -> reports/apk_report.md + *.txt"
-  echo "    3) nexus-report             # agente -> reports/final.md (informe final)"
-  echo "    4) cat ${REA_LAB:-/workspace/lab}/reports/final.md"
-  echo
-  echo "  Analizar un binario nativo con el agente:"
-  echo "    opencode run \"Analiza 'archivo' con REA: formato, entry point"
-  echo "     y qué hace, con la evidencia.\""
-  echo
-  echo "  Al terminar, para DEJAR DE PAGAR:  RunPod -> Stop"
-  echo "============================================================"
-else
-  echo "!! No se cargó el entorno (/etc/profile.d/rea-lab.sh no existe)."
-  echo "   Revisa que el armado terminara bien:  bash /workspace/rea-lab.sh --check"
+# Cargar con source para conservar el PATH y REA_LAB en esta terminal.
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  echo "Usa: source start.sh [--local]" >&2
+  exit 2
 fi
+
+_rea_start_session() {
+  local dir profile bin tool tmp script
+  dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || return 1
+  for script in analiza.sh analyze-apk.sh apk_inventory.py run-agent-report.sh generate-report.py AGENTS.md; do
+    [[ -s "$dir/$script" ]] || { echo "Falta $script. Instala deploy/ completo." >&2; return 1; }
+  done
+
+  case ${1:-} in
+    --local) export REA_LAB="${REA_LAB:-/workspace/lab}" ;;
+    "")
+      profile=${REA_PROFILE:-/etc/profile.d/rea-lab.sh}
+      [[ $profile == /*/rea-lab.sh ]] || { echo "Ruta de perfil no válida." >&2; return 1; }
+      REA_PROFILE="$profile" bash "$dir/rea-lab.sh" || return 1
+      [[ -s "$profile" && ! -L "$profile" ]] || { echo "Falta el perfil de REA." >&2; return 1; }
+      # shellcheck source=/dev/null
+      source "$profile" || return 1
+      ;;
+    *) echo "Uso: source start.sh [--local]" >&2; return 2 ;;
+  esac
+
+  for tool in python3 unzip grep strings flock; do
+    command -v "$tool" >/dev/null || { echo "Falta $tool." >&2; return 1; }
+  done
+  [[ ${REA_LAB:-} == /* && $REA_LAB != / && ! -L $REA_LAB && "$REA_LAB/" != */private/* ]] ||
+    { echo "REA_LAB debe ser un directorio absoluto del laboratorio." >&2; return 1; }
+  bin="$HOME/.local/share/rea-lab/bin"
+  mkdir -p -- "$REA_LAB" "$bin" || return 1
+  if [[ ! -e "$REA_LAB/AGENTS.md" && ! -L "$REA_LAB/AGENTS.md" ]]; then
+    cp -n -- "$dir/AGENTS.md" "$REA_LAB/AGENTS.md" || return 1
+  fi
+  # Instalar lanzadores cortos también para procesos de fondo. Los propios
+  # scripts pueden residir en un volumen sin permiso de ejecución.
+  for tool in nexus-analyze nexus-report nexus-run; do
+    case $tool in
+      nexus-analyze) script=analyze-apk.sh ;;
+      nexus-report) script=run-agent-report.sh ;;
+      nexus-run) script=analiza.sh ;;
+    esac
+    tmp=$(mktemp "$bin/.cmd.XXXXXXXX") || return 1
+    if ! printf '#!/usr/bin/env bash\nexec bash %q "$@"\n' "$dir/$script" > "$tmp" ||
+       ! chmod 700 "$tmp" || ! mv -Tf -- "$tmp" "$bin/$tool"; then
+      rm -f -- "$tmp"
+      return 1
+    fi
+    # Quitar alias obsoletos de versiones anteriores del laboratorio.
+    unalias "$tool" 2>/dev/null || true
+  done
+  case ":$PATH:" in *":$bin:"*) ;; *) export PATH="$bin:$PATH" ;; esac
+  hash -r
+  cd -- "$REA_LAB" || return 1
+  echo "Listo. Con el APK en esta carpeta ejecuta: nexus-run"
+}
+_rea_start_session "$@"
