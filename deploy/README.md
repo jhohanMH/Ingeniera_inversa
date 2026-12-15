@@ -22,7 +22,12 @@ ahí un APK propio o autorizado. Con varios archivos, selecciona uno con
 nexus-analyze && nexus-report
 ```
 
-Para reconectar o trabajar solo con el inventario, usa `source /workspace/start.sh --local`.
+Para instalar solo el decodificador de Android en Linux x86-64, usa
+`source /workspace/start.sh --android`. Descarga AAPT2 de Google Maven,
+verifica el SHA-256 del paquete y del ejecutable y reutiliza la instalación.
+Este modo no instala modelos ni servidores.
+
+Para reconectar sin descargas, usa `source /workspace/start.sh --local`.
 Se requieren Bash, Python 3.10+, GNU strings (binutils), grep, unzip, flock, /proc
 y un sistema de archivos con bloqueo de directorio. Este modo omite el
 instalador y aprovecha Ollama si ya está activo. Sin modelo local se genera el
@@ -44,9 +49,12 @@ respaldo. Para tareas largas y diagnóstico consulta el [manual](MANUAL.md).
   son 8 GiB de entrada y 8 GiB de datos procesados, 200.000 entradas por
   índice, 512 APK internos, 4.096 ficheros procesados y 8 MiB por manifiesto.
   Usa `TMPDIR` en almacenamiento local con espacio suficiente.
-- Para XML binario se intenta `jadx` CLI con el manifiesto aislado. El JAR
-  headless MCP y la CLI son herramientas diferentes. Si la CLI no está
-  disponible o falla, se declara la limitación. No se ejecuta el APK.
+- Para XML binario se usa [AAPT2](https://developer.android.com/tools/aapt2)
+  de [Google Maven](https://dl.google.com/dl/android/maven2/com/android/tools/build/aapt2/maven-metadata.xml),
+  versión estable `9.5.3-16666295`. Si falta o falla se intenta `jadx` CLI.
+  Solo reciben un APK temporal con el manifiesto. Si no se consigue
+  decodificar, se declara la limitación. El JAR headless MCP no es la CLI.
+  No se ejecuta el APK.
 
 ## Salidas en reports/
 
@@ -100,5 +108,8 @@ python3 -m unittest discover -s deploy/tests -v
 ```
 
 Se usan paquetes sintéticos, directorios temporales, dobles de las herramientas
-opcionales y un servidor HTTP en bucle local. El diagnóstico del pod real
-se ejecuta por separado.
+opcionales y un servidor HTTP en bucle local. Si defines `TEST_AAPT2` y `TEST_ANDROID_JAR`
+con las rutas absolutas al ejecutable y al `android.jar` de una plataforma
+Android, también se compila un APK de prueba y se comprueban el permiso,
+los componentes y el atributo de exportación tanto en el APK como en APKS.
+El diagnóstico del pod real se ejecuta por separado.

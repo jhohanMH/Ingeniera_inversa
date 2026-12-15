@@ -318,6 +318,90 @@ nexus-analyze && nexus-report
         self.assertIn("14 informes", self.command("run-agent-report.sh", "--check"))
         self.assertEqual(server.calls, [])
 
+    def test_index_must_finish_and_match_before_grep(self):
+        self.package_path.write_bytes(package({MANIFEST: XML, "classes.dex": b"example"}))
+        self.stub("unzip", "echo AndroidManifest.xml")
+        self.command("analyze-apk.sh", self.package_path, success=False)
+        self.assertFalse((self.reports / ".analyze_state").exists())
+
+    def test_bom_and_numeric_boolean(self):
+        xml = XML.decode().replace('"true"', '"1"').encode("utf-16")
+        self.package_path.write_bytes(package({MANIFEST: xml}))
+        self.command("analyze-apk.sh")
+        self.assertIn("explícito: 1", self.inventory("direct")["exported.txt"])
+
+    def test_invalid_decoder_falls_back_without_publishing_raw_output(self):
+        self.stub("aapt2", "echo NO_PUBLICAR; exit 1")
+        self.stub("jadx", "echo NO_PUBLICAR; exit 1")
+        self.package_path.write_bytes(package({MANIFEST: b"AXML", "classes.dex": b"example"}))
+        output = self.command("analyze-apk.sh")
+        self.assertNotIn("NO_PUBLICAR", output)
+        self.assertIn("No determinable", self.inventory("direct")["components.txt"])
+
+    def test_failed_aapt_install_does_not_publish_or_overwrite(self):
+        self.stub("curl", 'printf %s invalid > "${!#}"')
+        self.command("install-aapt2.sh", success=False)
+        self.assertFalse((self.home / ".local/share/rea-lab/aapt2/aapt2").exists())
+
+    def test_partial_foreign_shell_settings(self):
+        self.package_path.write_bytes(package({"classes.dex": b"example"}))
+        self.env.update(UNZIP="-l", ZIPINFO="-h", UNZIPOPT="-q", ZIPINFOOPT="-v")
+        self.command("analyze-apk.sh")
+        self.inventory("partial")
+
+    def test_terminal_helpers_do_not_call_external_provider(self):
+        self.command("venice.sh", success=False)
+        self.assertIn("Falta VENICE_API_KEY", self.command("venice.sh", "--test", success=False))
+        self.command("start.sh", success=False)
+        self.command("run-agent-report.sh", "--bad", success=False)
+
+    @unittest.skipUnless(
+        os.getenv("TEST_ANDROID_JAR") and os.getenv("TEST_AAPT2"),
+        "requiere plataforma Android y AAPT2 para compilar el APK de prueba",
+    )
+    def test_compiled_manifest_direct_and_split(self):
+        aapt = Path(os.environ["TEST_AAPT2"]).resolve()
+        (self.home / "aapt2").symlink_to(aapt)
+        source = self.home / MANIFEST
+        source.write_bytes(XML)
+        subprocess.run(
+            [
+                aapt,
+                "link",
+                "-I",
+                os.environ["TEST_ANDROID_JAR"],
+                "--manifest",
+                source,
+                "-o",
+                self.package_path,
+            ],
+            cwd=self.home,
+            env=self.env,
+            capture_output=True,
+            check=True,
+            timeout=20,
+        )
+        with zipfile.ZipFile(self.package_path) as z:
+            self.assertFalse(z.read(MANIFEST).startswith(b"<"))
+        container = self.lab / "app.apks"
+        container.write_bytes(
+            package(
+                {
+                    "base.apk": self.package_path.read_bytes(),
+                    "split.apk": package({"classes.dex": b"example"}),
+                }
+            )
+        )
+        for mode, path in (("direct", self.package_path), ("container", container)):
+            self.command("analyze-apk.sh", path)
+            files = self.inventory(mode)
+            self.assertIn("AAPT2: 1", files["apk_diag.txt"])
+            self.assertIn("Permisos declarados: 1", files["components.txt"])
+            self.assertIn("activity: 1", files["components.txt"])
+            self.assertIn("service: 1", files["components.txt"])
+            self.assertIn("explícito: 1", files["exported.txt"])
+            self.command("run-agent-report.sh", "--check")
+
     def test_bootstrap_error_does_not_claim_ready(self):
         self.env["SKIP_OLLAMA"] = "invalid"
         result = self.command("-c", "source ./start.sh", success=False)

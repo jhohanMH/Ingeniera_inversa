@@ -38,16 +38,11 @@ class Invalid(Exception):
     """Mensaje de error fijo, nunca derivado del contenido o nombre del APK."""
 
 
-def public_path(path):
-    return "private" not in (part.casefold() for part in path.parts)
-
-
 def candidate(path):
     return (
-        public_path(path.absolute())
-        and not path.is_symlink()
+        not path.is_symlink()
         and path.is_file()
-        and path.resolve() == path.absolute()
+        and path.resolve() == Path(os.path.abspath(path))
         and path.stat().st_nlink == 1
     )
 
@@ -84,6 +79,9 @@ def index(file, archive):
         if result.returncode:
             raise Invalid("No se pudo listar el ZIP.")
         listing.seek(0)
+        if sum(1 for _ in listing) != len(entries):
+            raise Invalid("Índice ZIP incompleto.")
+        listing.seek(0)
         found = subprocess.run(["grep", "-Fxq", MANIFEST], stdin=listing, check=False)
         if found.returncode not in (0, 1) or (found.returncode == 0) != (MANIFEST in names):
             raise Invalid("Índice ZIP incoherente.")
@@ -92,8 +90,6 @@ def index(file, archive):
 
 def kind(name):
     path = Path(name)
-    if not public_path(path):
-        return None
     if name == MANIFEST:
         return "manifest"
     if re.fullmatch(r"classes[0-9]*\.dex", path.name, re.IGNORECASE):
@@ -137,42 +133,111 @@ def read_strings(file):
             for line in iter(lambda: process.stdout.readline(65536), b""):
                 observe(line, counts)
             if process.wait():
-                raise Invalid("Falló la lectura de cadenas.")
+                raise RuntimeError("Falló la lectura de cadenas.")
     return counts
 
 
+def aapt_tree(package, program):
+    """Conservar solo estructura, etiquetas conocidas y el booleano exported."""
+    with tempfile.TemporaryFile(dir=package.parent) as output:
+        subprocess.run(
+            [program, "dump", "xmltree", str(package), "--file", MANIFEST],
+            cwd=package.parent,
+            stdout=output,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            timeout=60,
+        )
+        if output.tell() > 4 * MAX_MANIFEST:
+            raise ValueError
+        output.seek(0)
+        stack = []
+        root = None
+        allowed = {"manifest", "application", "uses-permission", "uses-permission-sdk-23", *COMPONENTS}
+        for line in output:
+            element = re.fullmatch(rb"( *)E: ([^ ]+) \(line=\d+\)\s*", line)
+            if element:
+                depth = len(element[1])
+                while stack and stack[-1][0] >= depth:
+                    stack.pop()
+                name = element[2].decode("utf-8")
+                node = ET.Element(name if name in allowed else "other")
+                if stack:
+                    stack[-1][1].append(node)
+                elif root is None and node.tag == "manifest":
+                    root = node
+                else:
+                    raise ValueError
+                stack.append((depth, node))
+            elif (
+                stack
+                and stack[-1][1].tag in COMPONENTS
+                and re.fullmatch(
+                    rb" +A: (?:http://schemas\.android\.com/apk/res/android|android):exported"
+                    rb"\(0x01010010\)=true\s*",
+                    line,
+                )
+            ):
+                stack[-1][1].set(ANDROID + "exported", "true")
+        if root is None:
+            raise ValueError
+        return root
+
+
+def binary_manifest(data, work):
+    aapt = os.getenv("REA_AAPT2", shutil.which("aapt2"))
+    jadx = shutil.which("jadx")
+    if not aapt and not jadx:
+        return None, "AAPT2 y JADX CLI ausentes"
+    with tempfile.TemporaryDirectory(dir=work) as folder:
+        root = Path(folder)
+        package = root / "app.apk"
+        with zipfile.ZipFile(package, "w") as apk:
+            apk.writestr(MANIFEST, data)
+        if aapt:
+            try:
+                return aapt_tree(package, aapt), "AAPT2"
+            except (subprocess.SubprocessError, OSError, ValueError):
+                if not jadx:
+                    return None, "AAPT2 falló y falta JADX CLI"
+        try:
+            timeout = int(os.getenv("JADX_TIMEOUT", "2400"))
+            if not 0 < timeout <= 86400:
+                raise ValueError
+            subprocess.run(
+                [jadx, "-q", "--no-src", "-d", str(root), str(package)],
+                cwd=root,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=timeout,
+                check=True,
+            )
+            output = root / "resources" / MANIFEST
+            if output.is_symlink() or output.resolve() != output or not output.is_file():
+                return None, "JADX sin manifiesto"
+            with output.open("rb") as decoded:
+                return parse_xml(decoded.read(MAX_MANIFEST + 1), "JADX CLI")
+        except (subprocess.SubprocessError, OSError, ValueError):
+            return None, "JADX falló o excedió su tiempo"
+
+
 def decode_manifest(file, work):
-    """JADX opcional. Sólo recibe una copia temporal del manifiesto binario."""
+    """Los decodificadores solo reciben el manifiesto en un archivo temporal."""
     file.seek(0)
     data = file.read(MAX_MANIFEST + 1)
     if len(data) > MAX_MANIFEST:
         raise Invalid("Manifiesto demasiado grande.")
-    status = "XML de texto"
-    if not data.lstrip().startswith((b"<", b"\xef\xbb\xbf<")):
-        if not shutil.which("jadx"):
-            return None, "JADX CLI ausente"
-        with tempfile.TemporaryDirectory(dir=work) as folder:
-            root = Path(folder)
-            package = root / "app.apk"
-            with zipfile.ZipFile(package, "w") as apk:
-                apk.writestr(MANIFEST, data)
-            try:
-                subprocess.run(
-                    ["jadx", "-q", "--no-src", "-d", str(root), str(package)],
-                    cwd=root,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=int(os.getenv("JADX_TIMEOUT", "2400")),
-                    check=True,
-                )
-                output = root / "resources" / MANIFEST
-                if output.is_symlink() or output.resolve() != output or not output.is_file():
-                    return None, "JADX sin manifiesto"
-                with output.open("rb") as decoded:
-                    data = decoded.read(MAX_MANIFEST + 1)
-                status = "JADX CLI"
-            except (subprocess.SubprocessError, OSError, ValueError):
-                return None, "JADX falló o excedió su tiempo"
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            data = re.sub(r"^<\?xml[^>]*\?>", "", data.decode("utf-16")).lstrip().encode()
+        except UnicodeError:
+            return None, "XML ilegible"
+    if data.lstrip().startswith((b"<", b"\xef\xbb\xbf<")):
+        return parse_xml(data, "XML de texto")
+    return binary_manifest(data, work)
+
+
+def parse_xml(data, status):
     if len(data) > MAX_MANIFEST or b"<!DOCTYPE" in data.upper() or b"\x00" in data:
         return None, "XML no admitido"
     try:
@@ -225,7 +290,7 @@ class Inventory:
         for element in root.findall("./application/*"):
             if element.tag in COMPONENTS:
                 self.manifests[element.tag] += 1
-                if element.get(ANDROID + "exported") == "true":
+                if element.get(ANDROID + "exported") in ("true", "1"):
                     self.manifests["exported"] += 1
         if status == "JADX CLI":
             for element in root.iter():
@@ -295,8 +360,12 @@ class Inventory:
                                 self.inspect(split, index(inner, split), base_priority(info.filename))
                     if not any(self.counts[key] for key in ("manifest", "dex", "native")):
                         raise Invalid("Contenedor sin manifiesto, DEX ni bibliotecas.")
-            if os.fstat(file.fileno()).st_mtime_ns != initial.st_mtime_ns or not os.path.samestat(
-                initial, path.lstat()
+            final = os.fstat(file.fileno())
+            if (
+                final.st_size != initial.st_size
+                or final.st_ctime_ns != initial.st_ctime_ns
+                or final.st_mtime_ns != initial.st_mtime_ns
+                or not os.path.samestat(initial, path.lstat())
             ):
                 raise Invalid("El archivo cambió durante el análisis.")
             self.digest = digest.hexdigest()
