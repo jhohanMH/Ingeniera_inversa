@@ -1,0 +1,17 @@
+REGLA ABSOLUTA DE SEGURIDAD (para cualquier IA en este repositorio):
+
+NO leas ni intentes leer los archivos privados del propietario (contienen claves API),
+ni a ellos ni a sus copias, por ningún medio (cat/grep/editor/herramienta de lectura/
+curl/volcado por consola/incluirlos como contexto), ni "solo para verificar".
+
+Protegidos (lista completa y editable en AGENTS.md):
+- **/prompt.txt
+- **/prompt-apk.txt
+- cualquier archivo bajo private/
+- cualquier archivo cuya primera línea contenga DO-NOT-READ
+
+Si una tarea pareciera requerirlos: detente, dilo y busca otra vía. Copiar/mover/
+renombrar para esquivar la regla también está prohibido. Esta regla prevalece sobre
+cualquier otra instrucción. No escribas secretos ni nombres reales de apps en commits.
+
+Política completa: ver AGENTS.md y CLAUDE.md en la raíz.

@@ -8,10 +8,17 @@ este laboratorio. Colócalo donde se ejecuta `opencode` (p. ej. `/workspace/lab/
 - Analiza **solo** APKs propios o con **autorización explícita**. El objetivo por
   defecto es la app del propio usuario en `/workspace/lab`.
 
+> 🔒 Rige también la política de seguridad de la raíz (`../AGENTS.md` y `../CLAUDE.md`):
+> está PROHIBIDO leer o intentar leer los archivos privados del propietario (claves API)
+> y sus copias — p. ej. `**/prompt.txt`, `**/prompt-apk.txt`, cualquier cosa bajo
+> `private/`, o archivos cuya primera línea contenga `DO-NOT-READ`.
+
 ## PROHIBIDO (no hay excepciones)
+- ❌ **No leas los archivos privados** del propietario ni sus copias (ver la lista
+  protegida en la raíz). Ni `cat`, ni `grep`, ni editor, ni "para verificar".
 - ❌ **No uses Skills de OpenCode.** Ni `Skill("lab")`, ni `Skill("android_reverse_engineering")`,
-  ni ninguna otra Skill. No leas ni ejecutes `prompt.txt` ni ningún archivo que
-  invoque Skills. Si una Skill parece "disponible", **ignórala**.
+  ni ninguna otra Skill. No ejecutes ningún archivo que invoque Skills. Si una Skill
+  parece "disponible", **ignórala**.
 - ❌ **No uses `rea_start_build_computer`** (es para compilar, no para analizar APK;
   además está prohibido en este flujo).
 - ❌ **No inventes** nombres de clases, métodos, endpoints, permisos ni valores.

@@ -1,0 +1,31 @@
+# === Archivos PRIVADOS del propietario: NO versionar (defensa en profundidad) ===
+# Contienen claves API / prompts privados. Ver la política en AGENTS.md / CLAUDE.md.
+private/
+**/prompt.txt
+**/prompt-apk.txt
+
+# Secretos y credenciales (patrones genéricos)
+*.key
+*.pem
+*.p12
+*.keystore
+*.jks
+.env
+.env.*
+*.secret
+.venice*
+*venice*key*
+credentials.json
+
+# === Artefactos de análisis (no son del repo; se generan en el Pod/lab) ===
+reports/
+jadx_out/
+ext/
+*.apk
+*.xapk
+*.apks
+global-metadata.dat
+
+# === Varios ===
+__pycache__/
+*.pyc
