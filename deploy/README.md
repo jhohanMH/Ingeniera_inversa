@@ -76,27 +76,36 @@ El análisis de APK **no usa Skills de OpenCode, ni `prompt.txt`, ni
 
 ### A) Modo bash (recomendado para empezar) — `nexus-analyze`
 Todo es `bash + unzip + strings` (+ `jadx` si lo instalas como CLI). Es
-determinista: mismas entradas → mismo informe.
+determinista: mismas entradas → mismo informe. Acepta **APK** y contenedores
+**XAPK/APKS** (base + splits); si no hay manifiesto pero sí código, hace un
+análisis **parcial** en vez de abortar.
 
 ```bash
-# 1) Deja el APK en la carpeta de trabajo (persiste aunque pares el pod):
-#    /workspace/lab/TuApp.apk
+# 1) Deja el archivo en la carpeta de trabajo (persiste aunque pares el pod):
+#    /workspace/lab/app.apk   (o .xapk / .apks)
 # 2) Ejecuta:
-nexus-analyze                     # autodetecta el 1er *.apk en /workspace/lab
+nexus-analyze                     # autodetecta el 1er contenedor válido en /workspace/lab
 #    (equivale a:  bash /workspace/analyze-apk.sh)
 #    o apunta a uno concreto:
-APK_PATH=/workspace/lab/TuApp.apk bash /workspace/analyze-apk.sh
+APK_PATH=/workspace/lab/app.apk bash /workspace/analyze-apk.sh
 ```
 
-Genera:
-- `/workspace/lab/reports/apk_report.md` y `.txt` con: **(a)** paquete, permisos y
-  componentes; **(b)** URLs/endpoints (http/https/ws/wss); **(c)** claves/tokens y
-  SDKs (Firebase, Agora…); **(d)** protecciones (CertificatePinner, TrustManager,
+Genera en `/workspace/lab/reports/`:
+- `apk_report.md` — informe completo con: **(a)** paquete, permisos y componentes;
+  **(b)** URLs/endpoints (http/https/ws/wss); **(c)** claves/tokens y SDKs
+  (Firebase, Agora…); **(d)** protecciones (CertificatePinner, TrustManager,
   SSLContext, SafetyNet, Play Integrity, RootBeer, isRooted, Frida, Xposed);
-  **(e)** librerías nativas `.so` y tamaños; **(f)** si existe `jadx` CLI, DEX
-  descompilado en `/workspace/lab/jadx_out` + búsqueda en el código.
+  **(e)** librerías nativas `.so`; **(f)** si existe `jadx` CLI, DEX descompilado
+  en `/workspace/lab/jadx_out` + búsqueda en el código.
+- Ficheros sueltos: `urls.txt`, `keys.txt`, `protections.txt`, `so.txt`,
+  `components.txt` y `apk_diag.txt` (diagnóstico: modo, integridad `unzip -t`,
+  APKs internos del contenedor).
 - `/workspace/lab/ext/` con el manifiesto, los `classes*.dex` y las `lib/*/*.so`.
 
+> La validación lista el índice del ZIP a un fichero (`unzip -Z1`) y comprueba con
+> `grep -Fxq` — **no** usa `unzip -l | grep -q` (eso, bajo `pipefail`, da SIGPIPE y
+> un falso "no es un APK").
+>
 > El manifiesto binario (AXML) se lee por heurística de `strings`. Para un paquete,
 > permisos y `exported` exactos, instala `jadx` CLI (`apt-get install -y jadx`) o
 > `aapt`; el script los usará automáticamente si están presentes.
