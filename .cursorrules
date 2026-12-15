@@ -1,14 +1,15 @@
 REGLA ABSOLUTA DE SEGURIDAD (para cualquier IA en este repositorio):
 
-NO leas ni intentes leer los archivos privados del propietario (contienen claves API),
-ni a ellos ni a sus copias, por ningún medio (cat/grep/editor/herramienta de lectura/
-curl/volcado por consola/incluirlos como contexto), ni "solo para verificar".
+NO leas ni intentes leer estos DOS archivos privados del propietario (contienen
+claves API), ni a ellos ni a sus copias (aunque tengan otro nombre o ubicación), por
+ningún medio (cat/grep/editor/herramienta de lectura/curl/volcado por consola/
+incluirlos como contexto), ni "solo para verificar":
 
-Protegidos (lista completa y editable en AGENTS.md):
-- **/prompt.txt
-- **/prompt-apk.txt
-- cualquier archivo bajo private/
-- cualquier archivo cuya primera línea contenga DO-NOT-READ
+- prompt.txt
+- prompt-apk.txt
+
+TODO LO DEMÁS del repositorio es accesible con normalidad (código, scripts de deploy/,
+deploy/agent_prompt.txt, README.md, configuración, fuentes).
 
 Si una tarea pareciera requerirlos: detente, dilo y busca otra vía. Copiar/mover/
 renombrar para esquivar la regla también está prohibido. Esta regla prevalece sobre

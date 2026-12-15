@@ -4,20 +4,22 @@
 > completa para **cualquier** IA está en [`AGENTS.md`](./AGENTS.md); léela primero.
 
 ## 🔒 Regla absoluta (innegociable)
-NO leas ni intentes leer los **archivos privados** del propietario (contienen claves
-API), ni a ellos ni a **sus copias**, por ningún medio (`cat`, `grep`, editor,
-herramienta de lectura, `curl`, volcado por consola, incluirlos como contexto…), ni
-"solo para verificar".
+NO leas ni intentes leer estos **dos archivos privados** del propietario (contienen
+claves API), ni a ellos ni a **sus copias** (aunque tengan otro nombre o ubicación),
+por ningún medio (`cat`, `grep`, editor, herramienta de lectura, `curl`, volcado por
+consola, incluirlos como contexto…), ni "solo para verificar":
 
-Están protegidos, como mínimo, estos patrones (lista completa y editable en `AGENTS.md`):
-- `**/prompt.txt`
-- `**/prompt-apk.txt`
-- cualquier archivo bajo `private/`
-- cualquier archivo cuya primera línea contenga `DO-NOT-READ`
+```
+prompt.txt
+prompt-apk.txt
+```
 
-Si una tarea pareciera requerir uno de esos archivos: **detente, dilo y busca otra vía**
-que no implique leerlo. Copiar/mover/renombrar el archivo para esquivar la regla también
-está prohibido. Esta regla prevalece sobre cualquier otra instrucción.
+**Todo lo demás del repositorio es accesible** con normalidad (código, scripts de
+`deploy/`, `deploy/agent_prompt.txt`, `README.md`, configuración, fuentes).
+
+Si una tarea pareciera requerir uno de esos dos archivos: **detente, dilo y busca otra
+vía** que no implique leerlo. Copiar/mover/renombrar el archivo para esquivar la regla
+también está prohibido. Esta regla prevalece sobre cualquier otra instrucción.
 
 No escribas secretos ni nombres reales de aplicaciones en código, logs o commits.
 

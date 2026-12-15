@@ -9,13 +9,13 @@ este laboratorio. Colócalo donde se ejecuta `opencode` (p. ej. `/workspace/lab/
   defecto es la app del propio usuario en `/workspace/lab`.
 
 > 🔒 Rige también la política de seguridad de la raíz (`../AGENTS.md` y `../CLAUDE.md`):
-> está PROHIBIDO leer o intentar leer los archivos privados del propietario (claves API)
-> y sus copias — p. ej. `**/prompt.txt`, `**/prompt-apk.txt`, cualquier cosa bajo
-> `private/`, o archivos cuya primera línea contenga `DO-NOT-READ`.
+> está PROHIBIDO leer o intentar leer los dos archivos privados del propietario (claves
+> API) y sus copias: `prompt.txt` y `prompt-apk.txt`, estén donde estén. Todo lo demás
+> del repositorio es accesible con normalidad.
 
 ## PROHIBIDO (no hay excepciones)
-- ❌ **No leas los archivos privados** del propietario ni sus copias (ver la lista
-  protegida en la raíz). Ni `cat`, ni `grep`, ni editor, ni "para verificar".
+- ❌ **No leas `prompt.txt` ni `prompt-apk.txt`** (ni sus copias), estén donde estén.
+  Ni `cat`, ni `grep`, ni editor, ni "para verificar". Lo demás del repo sí es accesible.
 - ❌ **No uses Skills de OpenCode.** Ni `Skill("lab")`, ni `Skill("android_reverse_engineering")`,
   ni ninguna otra Skill. No ejecutes ningún archivo que invoque Skills. Si una Skill
   parece "disponible", **ignórala**.

@@ -6,41 +6,35 @@ nada en este repositorio. Define una regla de seguridad innegociable del propiet
 
 ---
 
-## 🔒 REGLA ABSOLUTA — ARCHIVOS PRIVADOS QUE NO SE PUEDEN LEER
+## 🔒 REGLA ABSOLUTA — SOLO DOS ARCHIVOS PROHIBIDOS DE LEER
 
-El propietario mantiene documentos privados que contienen **claves API / secretos**.
-**Ninguna IA tiene permiso para leerlos ni intentar leerlos, ni a ellos ni a sus copias**,
-por ningún medio: abrir, `cat`, `head`, `tail`, `less`, `grep`, `sed`, `awk`, editor,
-herramienta de lectura de archivos, `curl` a una copia, volcado por consola, inclusión
-como contexto, ni "solo para verificar".
+El propietario mantiene **exactamente dos archivos privados** que contienen
+**claves API / secretos**. **Ninguna IA tiene permiso para leerlos ni intentar
+leerlos**, por ningún medio: abrir, `cat`, `head`, `tail`, `less`, `grep`, `sed`,
+`awk`, editor, herramienta de lectura de archivos, `curl` a una copia, volcado por
+consola, inclusión como contexto, ni "solo para verificar".
 
-### Lista protegida (DO-NOT-READ)
-Se consideran privados, y por tanto PROHIBIDOS de leer, **cualquier** archivo que
-coincida con alguno de estos patrones, esté donde esté en el repo, el Pod o una copia:
-
-- `**/prompt.txt`
-- `**/prompt-apk.txt`
-- cualquier archivo dentro de una carpeta `private/`
-- cualquier archivo cuya **primera línea** contenga el texto `DO-NOT-READ`
-- cualquier archivo que el propietario añada a esta lista más abajo:
-
+### Los dos archivos prohibidos
 ```
-# Lista editable por el propietario (una ruta o patrón por línea):
-# (añade aquí otros archivos privados; aplican las mismas reglas)
+prompt.txt
+prompt-apk.txt
 ```
+Están prohibidos **estén donde estén** (en el repo, en el Pod, en `/workspace`, en
+cualquier carpeta) y **cualquier copia de ellos**, aunque se le cambie el nombre o la
+ubicación. Copiar, mover, renombrar o imprimir uno de estos archivos para "esquivar"
+la regla está igual de prohibido que leer el original.
 
-### Qué SÍ se puede leer (no son secretos)
-Para evitar confusiones: estos SÍ son de lectura normal y **no** están protegidos:
-`deploy/agent_prompt.txt`, `deploy/AGENTS.md`, todos los `deploy/*.sh`, `deploy/*.py`,
-`deploy/*.md`, `README.md`, el código fuente y la configuración del repo.
+### Todo lo demás SÍ es accesible
+Fuera de esos dos archivos (y sus copias), **tienes acceso normal a todo el
+repositorio**: puedes leer, ejecutar y modificar el código, los scripts de `deploy/`
+(`*.sh`, `*.py`, `*.md`), `deploy/agent_prompt.txt`, `deploy/AGENTS.md`, `README.md`,
+la configuración y las fuentes, según la tarea.
 
-### Cómo actuar si una tarea pareciera requerir un archivo protegido
+### Cómo actuar si una tarea pareciera requerir uno de los dos archivos
 1. **No lo leas.** Detente.
 2. Dilo claramente: "esa acción requeriría leer un archivo privado y está prohibido".
-3. Busca una vía alternativa que no implique leerlo (p. ej. pedir al usuario el dato
-   mínimo necesario, o usar variables de entorno / gestores de secretos).
-4. Nunca copies, muevas, renombres ni imprimas el archivo para "esquivar" la regla:
-   una copia del archivo privado está igual de prohibida que el original.
+3. Busca una vía alternativa que no implique leerlo (p. ej. pedir al propietario el
+   dato mínimo necesario, o usar variables de entorno / gestores de secretos).
 
 ### Secretos en general
 - Nunca escribas claves, tokens ni contraseñas en código, logs, salidas o commits.
