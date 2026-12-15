@@ -14,7 +14,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "rea-lab.sh"
 
 class BootstrapTest(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.bin = self.root / "bin"

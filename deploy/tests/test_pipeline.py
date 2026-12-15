@@ -33,7 +33,7 @@ MANIFEST = "AndroidManifest.xml"
 XML = b"""<manifest xmlns:android="http://schemas.android.com/apk/res/android"
  package="com.example.app"><uses-permission android:name="android.permission.INTERNET"/>
  <application><activity android:exported="true" android:name=".MainActivity"/>
- <service android:exported="false"/></application></manifest>"""
+ <service android:name=".ExampleService" android:exported="false"/></application></manifest>"""
 
 
 def package(entries):
@@ -59,7 +59,7 @@ class OllamaMock(BaseHTTPRequestHandler):
 
 class Pipeline(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
         self.lab = self.home / "laboratorio local"
@@ -247,8 +247,8 @@ nexus-analyze && nexus-report
             self.assertIn(name, data["prompt"])
         final = self.reports / "final.md"
         self.assertEqual(final.read_text().strip(), "# Resumen\n\nDEX: 1")
-        with (self.reports / "apk_report.md").open("a") as out:
-            out.write(noise)
+        self.command("run-agent-report.sh", "--check")
+        self.assertEqual(len(server.calls), 1)
         for reply in (
             (200, json.dumps({"response": noise}).encode()),
             (503, b"failure"),
@@ -299,6 +299,24 @@ nexus-analyze && nexus-report
         self.command("analiza.sh", self.package_path, success=False)
         self.assertFalse((self.reports / ".analyze_state").exists())
         self.assertFalse((self.reports / "final.md").exists())
+
+    def test_integrity_check_does_not_send_incomplete_or_mixed_evidence(self):
+        server = self.mock_server()
+        self.package_path.write_bytes(package({MANIFEST: XML}))
+        self.command("analyze-apk.sh")
+        part = self.reports / "so.txt"
+        original = part.read_bytes()
+        for change in (b"Bibliotecas: 100", b"", None):
+            if change is None:
+                part.unlink()
+            else:
+                part.write_bytes(change)
+            self.command("run-agent-report.sh", "--check", success=False)
+            self.command("run-agent-report.sh", success=False)
+            self.assertFalse((self.reports / "final.md").exists())
+        part.write_bytes(original)
+        self.assertIn("14 informes", self.command("run-agent-report.sh", "--check"))
+        self.assertEqual(server.calls, [])
 
     def test_bootstrap_error_does_not_claim_ready(self):
         self.env["SKIP_OLLAMA"] = "invalid"

@@ -8,7 +8,7 @@ fi
 _rea_start_session() {
   local dir profile bin tool tmp script
   dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || return 1
-  for script in analiza.sh analyze-apk.sh apk_inventory.py run-agent-report.sh generate-report.py AGENTS.md; do
+  for script in analiza.sh analyze-apk.sh apk_inventory.py lab_reports.py run-agent-report.sh generate-report.py AGENTS.md; do
     [[ -s "$dir/$script" ]] || { echo "Falta $script. Instala deploy/ completo." >&2; return 1; }
   done
 

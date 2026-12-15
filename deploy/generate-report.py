@@ -1,37 +1,25 @@
 #!/usr/bin/env python3
 """Redacta final.md con Ollama local o con el inventario del análisis actual."""
 
-import fcntl
 import html
 import http.client
 import json
 import os
 import re
-import stat
+import socket
 import sys
 import tempfile
+import threading
+import time
 import unicodedata
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 from urllib.parse import urlsplit
 
-# Lista cerrada. No enumerar el directorio, los prompts ni las fuentes.
-REPORTS = (
-    "apk_report.md",
-    "apk_diag.txt",
-    "components.txt",
-    "urls.txt",
-    "keys.txt",
-    "protections.txt",
-    "so.txt",
-    "native_strings.txt",
-    "il2cpp_strings.txt",
-    "manifest_decoded.txt",
-    "exported.txt",
-    "endpoints_jadx.txt",
-    "secrets_jadx.txt",
-    "protections_jadx.txt",
-)
+# -I omite el directorio del script. Importar solo el módulo de este despliegue.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from lab_reports import REPORTS, locked_reports, verified_contents
+
 DEFAULT_MODEL = "brianmatzelle/qwen3-coder-heretic:30b"
 INSTRUCTIONS = """Redacta un resumen de inventario en Markdown en español.
 Usa exclusivamente las cifras y observaciones de los informes adjuntos.
@@ -40,11 +28,23 @@ nombre de fichero. Indica las limitaciones. No inventes resultados ni reveles
 identificadores o valores sensibles. No uses herramientas ni emitas XML.
 """
 
+MAX_RESPONSE = 1 << 20
+ESCAPE = re.compile(r"\\(?:u([0-9a-f]{4})|x([0-9a-f]{2})|([\\<>/|_]))", re.IGNORECASE)
+TERMINAL = re.compile(
+    r"(?:\x1b\]|\x9d)[^\x07\x1b\x9c]*(?:\x07|\x9c|\x1b\\)?"
+    r"|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]"
+)
 # Se reconocen también bloques anidados, mal cerrados o cortados al final.
 TOOL_TAG = re.compile(
     r"<\s*(?:(/)\s*)?(?:\|\s*)?(?:[\w-]+:)?"
-    r"(tool[_-]?(?:calls?|use|response)|functions?(?:_call)?|parameter|invoke|think)"
+    r"(tool(?:[_-]?(?:calls?|use|result|response))?|functions?(?:[_-]?calls?)?"
+    r"|parameters?|invoke|think(?:ing)?|analysis)"
+    r"(?:[_-](?:section[_-])?(start|begin|end|stop))?"
     r"\b[^<>]*(?:>|(?=<)|$)",
+    re.IGNORECASE,
+)
+UNSAFE_MARKUP = re.compile(
+    r"""<|\b(?:tool|function)[_-]?calls?\b|["'](?:arguments|function|tool_use)["']\s*:""",
     re.IGNORECASE,
 )
 ALLOWED_NAMES = set(REPORTS) | {
@@ -67,29 +67,50 @@ SENSITIVE = re.compile(
 )
 
 
+def normalize(text):
+    """Resolver escapes antes de buscar etiquetas, con un límite de capas."""
+
+    def unescape(match):
+        return match[3] or chr(int(match[1] or match[2], 16))
+
+    for _ in range(4):
+        decoded = unicodedata.normalize("NFKC", html.unescape(ESCAPE.sub(unescape, text)))
+        decoded = "".join(
+            c
+            for c in TERMINAL.sub("", decoded)
+            if c in "\t\n" or unicodedata.category(c) not in ("Cf", "Cc")
+        )
+        if decoded == text:
+            return decoded.replace("▁", "_")
+        text = decoded
+    return ""
+
+
 def clean(text):
-    text = html.unescape(html.unescape(text))
-    text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
-    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text)
+    text = normalize(text)
     parts, pending, pos = [], [], 0
     for match in TOOL_TAG.finditer(text):
         if not pending:
             parts.append(text[pos : match.start()])
-        name = match[2].lower()
-        if match[1]:
+        name = match[2].lower().replace("-", "_")
+        if match[1] or (match[3] or "").lower() in ("end", "stop"):
             # Algunos modelos cierran <function=...> directamente con </tool_call>.
             while pending:
-                if pending.pop() == name:
+                opened = pending.pop()
+                if opened == name or (opened == "function" and name == "tool_call" and not pending):
                     break
+                if not pending:
+                    return ""
         elif not match[0].endswith("/>"):
             pending.append(name)
         pos = match.end()
     if not pending:
         parts.append(text[pos:])
-    result = re.sub(r"<\|[^<>]*\|>", "", "".join(parts))
+    result = re.sub(r"<\|(?:im_end|endoftext|eot_id)\|>", "", "".join(parts))
     result = re.sub(r"\x60{3}(?:xml|json)?\s*\x60{3}", "", result, flags=re.IGNORECASE)
     result = re.sub(r"\n{3,}", "\n\n", result).strip()
-    if TOOL_TAG.search(result) or not any(c.isalnum() for c in result):
+    # Un formato ambiguo se descarta por completo, sin publicar su carga útil.
+    if UNSAFE_MARKUP.search(result) or not any(c.isalnum() for c in result):
         return ""
     return result
 
@@ -108,56 +129,65 @@ def validate_summary(result, context):
             raise ValueError("Identificador inesperado.")
 
 
-@contextmanager
-def locked_reports():
-    lab = Path(os.environ.get("REA_LAB") or "/workspace/lab")
-    if "private" in lab.parts or "private" in lab.resolve().parts:
-        raise ValueError("Ruta privada.")
-    # nexus-run conserva el descriptor entre pasos. Verificar siempre su destino.
-    fd = (
-        os.dup(9)
-        if os.environ.get("REA_SESSION_LOCK") == "9"
-        else os.open(lab, os.O_DIRECTORY | os.O_NOFOLLOW)
-    )
-    try:
-        if not os.path.samestat(os.fstat(fd), lab.lstat()):
-            raise ValueError("El directorio cambió.")
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        reports = lab / "reports"
-        if reports.is_symlink() or not reports.is_dir():
-            raise ValueError("Falta el directorio de informes.")
-        yield reports
-    finally:
-        os.close(fd)
-
-
-def read_report(path):
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd, encoding="utf-8") as source:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 200_000:
-            raise ValueError("Informe no válido.")
-        return source.read(200_000)
-
-
 def evidence(reports):
-    # El analizador publica la marca al terminar, nunca durante una escritura.
-    if read_report(reports / ".analyze_state").rstrip("\n") != "REA_INVENTORY_V1":
-        raise ValueError("Hace falta un inventario actualizado.")
-    inventory = clean(read_report(reports / REPORTS[0]))
-    if not inventory:
-        raise ValueError("Inventario vacío.")
-    blocks = [f"===== {REPORTS[0]} =====\n{inventory}"]
-    for name in REPORTS[1:]:
-        try:
-            content = read_report(reports / name)
-        except FileNotFoundError:
-            continue
-        blocks.append(f"===== {name} =====\n{clean(content)}")
+    contents = verified_contents(reports)
+    blocks = []
+    for name, text in contents.items():
+        content = clean(text)
+        if not content:
+            raise ValueError("Informe sin contenido válido.")
+        blocks.append(f"===== {name} =====\n{content}")
+    inventory = clean(contents["apk_report.md"])
     context = "\n\n".join(blocks)
-    # Un informe sustituido después del análisis tampoco debe llegar al modelo.
     validate_summary(context, inventory)
     return inventory, context
+
+
+@contextmanager
+def connection(host, port, timeout):
+    """El timeout de socket por sí solo se reinicia al recibir cada byte."""
+
+    def interrupt(sock):
+        with suppress(OSError):
+            sock.shutdown(socket.SHUT_RDWR)
+
+    deadline = time.monotonic() + timeout
+    with closing(http.client.HTTPConnection(host, port, timeout=timeout)) as client:
+        client.connect()
+        timer = threading.Timer(deadline - time.monotonic(), interrupt, (client.sock,))
+        timer.start()
+        try:
+            yield client
+        finally:
+            timer.cancel()
+        if time.monotonic() >= deadline:
+            raise TimeoutError
+
+
+def read_response(response):
+    if response.status != 200:
+        raise ValueError("Ollama no respondió correctamente.")
+    length = response.getheader("Content-Length")
+    if length is not None and (not re.fullmatch(r"[0-9]+", length) or int(length) > MAX_RESPONSE):
+        raise ValueError("Tamaño inválido.")
+    transfer = response.getheader("Transfer-Encoding")
+    if transfer is not None and (transfer.lower() != "chunked" or length is not None):
+        raise ValueError("Transferencia ambigua.")
+    # read(n) permite una lectura corta incluso con Content-Length declarado.
+    body = response.read(MAX_RESPONSE + 1)
+    if len(body) > MAX_RESPONSE or (length is not None and len(body) != int(length)):
+        raise ValueError("Tamaño incorrecto.")
+    data = json.loads(body.decode("utf-8"))
+    if (
+        not isinstance(data, dict)
+        or "error" in data
+        or data.get("done", True) is not True
+        or data.get("done_reason", "stop") != "stop"
+        or data.get("tool_calls")
+        or not isinstance(data.get("response"), str)
+    ):
+        raise ValueError("Respuesta incompleta.")
+    return clean(data["response"])
 
 
 def call_ollama(context):
@@ -176,10 +206,10 @@ def call_ollama(context):
     model = model.removeprefix("ollama/")
     if model.lower().endswith(("-cloud", ":cloud")):
         raise ValueError("Se requiere un modelo local.")
-    timeout = int(os.getenv("OLLAMA_TIMEOUT", "1800"))
+    timeout = float(os.getenv("OLLAMA_TIMEOUT", "1800"))
     num_ctx = int(os.getenv("OLLAMA_NUM_CTX", "65536"))
     budget = min(int(os.getenv("MAX_CONTEXT_TOKENS", "50000")), num_ctx - 1024) * 4
-    if timeout <= 0 or budget <= 0:
+    if not 0 < timeout <= threading.TIMEOUT_MAX or budget <= 0:
         raise ValueError("Configuración inválida.")
     payload = {
         "model": model,
@@ -188,7 +218,7 @@ def call_ollama(context):
         "options": {"num_ctx": num_ctx, "temperature": 0, "seed": 0},
     }
     host = "::1" if url.hostname == "::1" else "127.0.0.1"
-    with closing(http.client.HTTPConnection(host, url.port or 80, timeout=timeout)) as client:
+    with connection(host, url.port or 80, timeout) as client:
         client.request(
             "POST",
             url.path,
@@ -196,21 +226,7 @@ def call_ollama(context):
             {"Content-Type": "application/json", "Connection": "close"},
         )
         with client.getresponse() as response:
-            if response.status != 200:
-                raise ValueError("Ollama no respondió correctamente.")
-            body = response.read(1_048_577)
-    if len(body) > 1_048_576:
-        raise ValueError("Respuesta demasiado grande.")
-    data = json.loads(body)
-    if (
-        not isinstance(data, dict)
-        or data.get("error")
-        or data.get("done") is False
-        or data.get("done_reason") == "length"
-        or not isinstance(data.get("response"), str)
-    ):
-        raise ValueError("Respuesta incompleta.")
-    result = clean(data["response"])
+            result = read_response(response)
     validate_summary(result, context)
     if len(context) > budget:
         result = "> El contexto enviado a Ollama se truncó por tamaño.\n\n" + result
@@ -244,14 +260,22 @@ def generate(reports):
 
 def main():
     try:
+        if sys.argv[1:] not in ([], ["--check"]):
+            print("Uso: nexus-report [--check]", file=sys.stderr)
+            return 2
         with locked_reports() as reports:
-            generate(reports)
+            if sys.argv[1:]:
+                evidence(reports)
+                print(f"Inventario íntegro. {len(REPORTS)} informes verificados sin consultar Ollama.")
+            else:
+                generate(reports)
     except BlockingIOError:
         print("Laboratorio ocupado. Reintenta al terminar el proceso actual.", file=sys.stderr)
         return 2
     except (OSError, ValueError):
         print(
-            "No se pudo generar el informe. Revisa permisos y ejecuta nexus-analyze.", file=sys.stderr
+            "No se pudo generar el informe. Revisa permisos y ejecuta nexus-analyze.",
+            file=sys.stderr,
         )
         return 1
     return 0

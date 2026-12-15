@@ -1,6 +1,5 @@
 """Inventario local de APK. Sólo salen contadores y etiquetas de vocabulario fijo."""
 
-import fcntl
 import hashlib
 import os
 import re
@@ -14,6 +13,10 @@ import zipfile
 import zlib
 from collections import Counter
 from pathlib import Path
+
+# -I omite el directorio del script. Importar solo el módulo de este despliegue.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lab_reports
 
 MIB = 1024**2
 MAX_BYTES = 8192 * MIB  # incluye APK internos y datos procesados
@@ -407,38 +410,12 @@ def analyze(lab, requested):
 def run():
     if len(sys.argv) > 2:
         raise Invalid("Uso: nexus-analyze [app.apk]")
-    lab = Path(os.getenv("REA_LAB") or "/workspace/lab").absolute()
-    if not public_path(lab) or not public_path(lab.resolve()) or not lab.is_dir() or lab.is_symlink():
-        raise Invalid("Directorio del laboratorio no válido.")
-    # nexus-run conserva el descriptor entre pasos. Verificar siempre su destino.
-    lock = (
-        os.dup(9)
-        if os.environ.get("REA_SESSION_LOCK") == "9"
-        else os.open(lab, os.O_DIRECTORY | os.O_NOFOLLOW)
-    )
-    try:
-        if not os.path.samestat(os.fstat(lock), lab.lstat()):
-            raise ValueError("El directorio cambió.")
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        reports = lab / "reports"
-        reports.mkdir(exist_ok=True)
-        if reports.is_symlink() or not reports.is_dir():
-            raise Invalid("Directorio de informes no válido.")
-        # El marcador se publica al final. Ni un fallo ni una interrupción
-        # deben dejar un conjunto parcial disponible para nexus-report.
-        for name in (".analyze_state", "final.md", "agent_run.log"):
-            (reports / name).unlink(missing_ok=True)
+    lab = lab_reports.laboratory()
+    with lab_reports.locked_reports(create=True) as reports:
+        lab_reports.invalidate(reports)
         inventory = analyze(lab, sys.argv[1] if len(sys.argv) == 2 else os.getenv("APK_PATH"))
-        with tempfile.TemporaryDirectory(dir=reports) as work:
-            outputs = inventory.reports()
-            outputs[".analyze_state"] = "REA_INVENTORY_V1"
-            for name, text in outputs.items():
-                output = Path(work) / name
-                output.write_text(text.rstrip() + "\n", encoding="utf-8")
-                output.replace(reports / name)
-        print(f"Análisis {inventory.mode} completado. reports/apk_report.md → nexus-report")
-    finally:
-        os.close(lock)
+        lab_reports.publish_inventory(reports, inventory.reports())
+    print(f"Análisis {inventory.mode} completado. reports/apk_report.md → nexus-report")
 
 
 if __name__ == "__main__":

@@ -61,7 +61,12 @@ respaldo. Para tareas largas y diagnóstico consulta el [manual](MANUAL.md).
 
 Se reservan estos nombres y `.analyze_state` para el laboratorio. Al iniciar un
 análisis se invalidan la marca anterior, el informe final y su log. La marca se
-publica al terminar los 14 ficheros. Si falla, corrige el problema y repite el
+publica al terminar los 14 ficheros e incluye el SHA-256 de cada uno.
+Usa `nexus-report --check` para verificarlos sin llamar a Ollama ni escribir
+un informe. Si falta un fichero, ha cambiado o procede de una versión
+anterior, ejecuta `nexus-analyze` antes de volver a generar el informe.
+La comprobación detecta cambios accidentales y mezclas de ejecuciones,
+pero no autentica el origen del inventario. Si falla, corrige el problema y repite el
 análisis. No utilices ficheros residuales de una ejecución fallida.
 
 Los informes omiten identificadores reales, destinos, valores sensibles y

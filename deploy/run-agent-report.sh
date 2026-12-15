@@ -4,4 +4,4 @@ set -euo pipefail
 umask 077
 unset VENICE_API_KEY TTYD_PASS
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-exec python3 -I "$here/generate-report.py"
+exec python3 -I -B "$here/generate-report.py" "$@"
