@@ -56,6 +56,13 @@ TTYD_PASS="${TTYD_PASS:-}"                 # si vacío, se genera una y se muest
 JAVA_HOME_DIR="$OPT/jdk-${JDK_MAJOR}"
 GHIDRA_DIR="$OPT/ghidra_${GHIDRA_VER}_PUBLIC"
 PROFILE="/etc/profile.d/rea-lab.sh"
+# JADX headless: motor que REA necesita para analizar APK (Android). REA NO lo
+# incluye; aquí lo descargamos y verificamos. Ghidra es para binarios nativos.
+JADX_VER="${JADX_VER:-0.8.0}"
+JADX_DIR="$OPT/android"
+JADX_JAR="$JADX_DIR/jadx-headless-mcp-${JADX_VER}-all.jar"
+JADX_URL="${JADX_URL:-https://github.com/1013503897/jadx-headless-mcp/releases/download/v${JADX_VER}/jadx-headless-mcp-${JADX_VER}-all.jar}"
+JADX_SHA256="${JADX_SHA256:-4b9a01c23845c123c217840182d2b5f2c26a7ca20dec3d08810b310fc80a2372}"  # sólo válido para 0.8.0
 
 # -------------------------------------------------- proveedor externo: Venice --
 # Opcional. Si existe una clave de Venice (en VENICE_API_KEY o en el fichero
@@ -65,6 +72,11 @@ PROFILE="/etc/profile.d/rea-lab.sh"
 VENICE_KEY_FILE="${VENICE_KEY_FILE:-/workspace/.venice_key}"
 VENICE_MODEL_FILE="${VENICE_MODEL_FILE:-/workspace/.venice_model}"
 VENICE_BASE="${VENICE_BASE:-https://api.venice.ai/api/v1}"
+# Compatibilidad: si no existe el fichero por defecto pero sí /workspace/venice.key
+# (la ruta que usó otra guía), lo usamos tal cual.
+if [[ ! -s "$VENICE_KEY_FILE" && -s "/workspace/venice.key" ]]; then
+  VENICE_KEY_FILE="/workspace/venice.key"
+fi
 if [[ -z "${VENICE_API_KEY:-}" && -s "$VENICE_KEY_FILE" ]]; then
   VENICE_API_KEY="$(tr -d ' \t\r\n' < "$VENICE_KEY_FILE")"
 fi
@@ -220,6 +232,28 @@ if [[ -d "$GHIDRA_DIR" && -x "$GHIDRA_DIR/support/analyzeHeadless" ]]; then ok "
   ok "Ghidra $gv en $GHIDRA_DIR"
 fi
 
+# --------------------------------------------- 6b. JADX (análisis de APK) -----
+# REA analiza APK (Android) con JADX headless, que NO viene incluido. Lo bajamos
+# y verificamos su sha256. Si falla, el análisis nativo (Ghidra) sigue bien,
+# pero el de APK no funcionará hasta instalarlo.
+c_b "6b/8  JADX headless (necesario para analizar APK)"
+mkdir -p "$JADX_DIR"
+if [[ -s "$JADX_JAR" ]] && echo "$JADX_SHA256  $JADX_JAR" | sha256sum -c --status 2>/dev/null; then
+  ok "JADX ya presente y verificado ($JADX_JAR)"
+else
+  c_y "   descargando jadx-headless-mcp $JADX_VER ..."
+  if curl -fsSL -o "$JADX_JAR" "$JADX_URL"; then
+    if echo "$JADX_SHA256  $JADX_JAR" | sha256sum -c --status 2>/dev/null; then
+      ok "JADX descargado y verificado (sha256 OK) en $JADX_JAR"
+    else
+      warn "JADX descargado pero el sha256 NO coincide (¿versión/URL distinta?). Lo dejo, pero revísalo."
+    fi
+  else
+    warn "no pude descargar JADX ($JADX_URL). El análisis de APK no funcionará hasta instalarlo a mano."
+    JADX_JAR=""
+  fi
+fi
+
 # ---------------------------------------------- 7. OpenCode + config + REA MCP -
 c_b "7/8  OpenCode + conexión a Ollama + REA MCP"
 if have opencode; then ok "opencode ya instalado"; else
@@ -246,6 +280,14 @@ OLLAMA_PROV='    "ollama": {
 # lee en tiempo de ejecución de la variable VENICE_API_KEY (ver $PROFILE).
 if [[ -n "${VENICE_API_KEY:-}" ]]; then
   DEFAULT_MODEL="venice/${VENICE_MODEL}"
+  # Modelo secundario para razonamiento duro (DeepSeek), salvo que el principal
+  # ya sea ese. GLM encadena mejor las herramientas (bucle del agente); DeepSeek
+  # es mejor para pasos de razonamiento pesado. Disponible con -m venice/<id>.
+  DS_ID="deepseek-v4-1-flash-1017-uncensored"
+  if [[ "$VENICE_MODEL" != "$DS_ID" ]]; then
+    EXTRA_VMODEL=',
+        "'"$DS_ID"'": { "name": "DeepSeek 1017 Unc (Venice)", "tools": true }'
+  else EXTRA_VMODEL=""; fi
   VENICE_PROV=',
     "venice": {
       "npm": "@ai-sdk/openai-compatible",
@@ -255,7 +297,7 @@ if [[ -n "${VENICE_API_KEY:-}" ]]; then
         "apiKey": "{env:VENICE_API_KEY}"
       },
       "models": {
-        "'"${VENICE_MODEL}"'": { "name": "'"${VENICE_MODEL}"' (Venice)", "tools": true }
+        "'"${VENICE_MODEL}"'": { "name": "'"${VENICE_MODEL}"' (Venice)", "tools": true }'"${EXTRA_VMODEL}"'
       }
     }'
   _venmsg="por defecto venice/${VENICE_MODEL}; local disponible con  -m ollama/${MODEL}"
@@ -264,6 +306,13 @@ else
   VENICE_PROV=""
   _venmsg="por defecto ollama/${MODEL} (sin Venice; para activarlo: bash venice.sh)"
 fi
+
+# Variable de JADX para el MCP (sólo si tenemos el jar); así REA expone las
+# herramientas de APK (inspect_android_package, search_android_classes, ...).
+if [[ -n "$JADX_JAR" ]]; then
+  JADX_ENV='
+        "REA_JADX_MCP_JAR": "'"$JADX_JAR"'",'
+else JADX_ENV=""; fi
 
 # Escribimos la config directamente (registro manual de MCP, sin paso interactivo):
 cat > "$OC_CFG" <<JSON
@@ -280,7 +329,7 @@ ${OLLAMA_PROV}${VENICE_PROV}
       "command": ["npx", "-y", "rea-agents@${REA_VERSION}", "mcp"],
       "environment": {
         "GHIDRA_INSTALL_DIR": "${GHIDRA_DIR}",
-        "JAVA_HOME": "${JAVA_HOME_DIR}",
+        "JAVA_HOME": "${JAVA_HOME_DIR}",${JADX_ENV}
         "PATH": "${JAVA_HOME_DIR}/bin:/usr/local/bin:/usr/bin:/bin"
       }
     }
@@ -297,17 +346,20 @@ export JAVA_HOME="$JAVA_HOME_DIR"
 export PATH="\$JAVA_HOME/bin:\$HOME/.opencode/bin:\$PATH"
 export REA_LAB="$LAB"
 export OLLAMA_MODELS="$OLLAMA_MODELS"
+$( [[ -n "$JADX_JAR" ]] && echo "export REA_JADX_MCP_JAR=\"$JADX_JAR\"" )
 export VENICE_KEY_FILE="$VENICE_KEY_FILE"
 # Carga la clave de Venice desde el fichero si existe (no se guarda aquí en claro)
 [ -s "\$VENICE_KEY_FILE" ] && export VENICE_API_KEY="\$(tr -d ' \t\r\n' < "\$VENICE_KEY_FILE")"
 ENV
 ok "entorno persistente en $PROFILE"
 
-# verificación de REA con Ghidra
-c_y "   verificando REA + Ghidra (rea doctor)..."
-GHIDRA_INSTALL_DIR="$GHIDRA_DIR" JAVA_HOME="$JAVA_HOME_DIR" PATH="$JAVA_HOME_DIR/bin:$PATH" \
+# verificación de REA (Ghidra para nativo, JADX para APK)
+c_y "   verificando REA (rea doctor)..."
+GHIDRA_INSTALL_DIR="$GHIDRA_DIR" JAVA_HOME="$JAVA_HOME_DIR" \
+  ${JADX_JAR:+REA_JADX_MCP_JAR="$JADX_JAR"} PATH="$JAVA_HOME_DIR/bin:$PATH" \
   npx -y "rea-agents@${REA_VERSION}" doctor >"$OPT/rea-doctor.log" 2>&1 \
   && ok "rea doctor OK" || warn "rea doctor con avisos (ver $OPT/rea-doctor.log)"
+[[ -n "$JADX_JAR" ]] && grep -qi 'jadx' "$OPT/rea-doctor.log" 2>/dev/null && ok "JADX detectado por REA (análisis de APK disponible)" || true
 
 # ----------------------------------------------- 8. terminal web para tablet --
 c_b "8/8  Terminal web (acceso desde el navegador de la tablet)"
@@ -349,6 +401,8 @@ echo "  Modelo LLM ....... $MODEL (Ollama, local, en $OLLAMA_MODELS)"
                                || echo "  Venice (externo) . inactivo (actívalo con: bash venice.sh)"
 echo "  Agente ........... OpenCode   ($(have opencode && opencode --version 2>/dev/null|head -1 || echo 'instalar: npm i -g opencode-ai'))"
 echo "  RE / MCP ......... rea-agents@$REA_VERSION  ->  Ghidra $GHIDRA_VER + JDK $JDK_MAJOR"
+[[ -n "$JADX_JAR" ]] && echo "  APK / JADX ....... OK ($JADX_JAR) — análisis de Android disponible" \
+                     || echo "  APK / JADX ....... NO instalado — el análisis de APK no funcionará"
 echo "  Carpeta de trabajo $LAB   (deja aquí los binarios a analizar)"
 echo
 echo "  ACCESO DESDE LA TABLET (navegador):"
