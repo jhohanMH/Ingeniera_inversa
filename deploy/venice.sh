@@ -70,8 +70,31 @@ fi
 [[ -n "$chosen" ]] || chosen="$(printf '%s\n' "$glm_ids" | head -1)"
 printf '%s' "$chosen" > "$MODEL_FILE"
 
-c_g "OK  clave válida."
+c_g "OK  la clave sirve para listar el catálogo."
 c_g "OK  modelo GLM elegido: $chosen   (guardado en $MODEL_FILE)"
+
+# -- 4. PRUEBA REAL DE INFERENCIA --------------------------------------------
+# Listar /models NO demuestra que puedas consumir: Venice puede devolver 200
+# aunque la clave esté mal o sin crédito. La prueba de verdad es una inferencia.
+c_y "Probando una inferencia real con $chosen (gasto mínimo)..."
+payload="{\"model\":\"$chosen\",\"messages\":[{\"role\":\"user\",\"content\":\"Responde solo con la palabra LISTO\"}],\"max_tokens\":16,\"temperature\":0}"
+if inf="$(curl -fsS -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+            -X POST "$BASE/chat/completions" --data "$payload" 2>/dev/null)"; then
+  if printf '%s' "$inf" | grep -q '"content"'; then
+    reply="$(printf '%s' "$inf" | grep -oE '"content"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed -E 's/.*:[[:space:]]*"//; s/"$//')"
+    c_g "OK  INFERENCIA REAL correcta. El modelo respondió: ${reply:-(respuesta recibida)}"
+    c_g "    -> esto SÍ demuestra que puedes consumir Venice (revisa el consumo en venice.ai/settings/api)."
+  else
+    c_r "El modelo respondió pero sin contenido legible. Respuesta cruda:"
+    printf '   %s\n' "$inf" | head -5
+    exit 1
+  fi
+else
+  c_r "La INFERENCIA FALLÓ (la clave lista modelos pero no puede generar)."
+  echo "   Causas típicas: sin saldo/crédito, el modelo no está habilitado para tu cuenta, o límite de gasto."
+  echo "   Revisa saldo y límites en venice.ai/settings/api."
+  exit 1
+fi
 echo
 echo "Modelos GLM disponibles en tu cuenta:"
 printf '%s\n' "$glm_ids" | sed 's/^/   - /'

@@ -73,6 +73,7 @@ if [[ -z "$VENICE_MODEL" && -s "$VENICE_MODEL_FILE" ]]; then
   VENICE_MODEL="$(tr -d ' \t\r\n' < "$VENICE_MODEL_FILE")"
 fi
 [[ -z "$VENICE_MODEL" ]] && VENICE_MODEL="glm-5-3-flash-uncensored"
+SKIP_OLLAMA="${SKIP_OLLAMA:-0}"            # 1 = no instalar/levantar modelo local (solo Venice)
 
 CHECK_ONLY=0; [[ "${1:-}" == "--check" ]] && CHECK_ONLY=1
 
@@ -114,37 +115,50 @@ else
 fi
 have nvidia-smi && nvidia-smi -L | sed 's/^/   /' || warn "sin GPU NVIDIA visible: el modelo irá por CPU (lento). En RunPod elige una plantilla CUDA."
 
-# ------------------------------------------------------------------ 2. Ollama -
-c_b "2/8  Ollama (motor de inferencia)"
-if have ollama; then ok "ya instalado"; else
-  curl -fsSL https://ollama.com/install.sh | sh
-  have ollama || die "falló la instalación de Ollama"
-  ok "instalado"
-fi
-# Reiniciamos serve para que use el OLLAMA_MODELS actual (una ejecución previa
-# pudo arrancarlo apuntando a otra ruta, p.ej. el volumen de red).
-pkill -x ollama 2>/dev/null || true; sleep 1
-nohup ollama serve >"$OPT/ollama.log" 2>&1 &
-for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && break; sleep 1; done
-curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && ok "ollama serve activo en :11434 (modelos en $OLLAMA_MODELS)" || die "ollama serve no respondió (ver $OPT/ollama.log)"
-
-# -------------------------------------------------------------- 3. modelo LLM -
-c_b "3/8  Modelo de código: $MODEL"
-if ollama list 2>/dev/null | awk '{print $1}' | grep -qx "$MODEL"; then
-  ok "modelo ya descargado"
-else
-  # Reutilizar una descarga previa (p.ej. del volumen de red que falló por chmod)
-  # copiándola a un disco que SÍ permite permisos, para no bajar los GB otra vez.
-  if [[ "$OLLAMA_MODELS" != "$PREV_MODELS" && -d "$PREV_MODELS/blobs" ]]; then
-    c_y "   reutilizando descarga previa ($PREV_MODELS) -> $OLLAMA_MODELS (copia local, sin volver a bajar)..."
-    mkdir -p "$OLLAMA_MODELS"; cp -a "$PREV_MODELS/." "$OLLAMA_MODELS/" 2>/dev/null || true
+# ----------------------------------------------------------- 2-3. motor local -
+# El modelo local (Ollama) se mantiene para poder COMPARAR local vs Venice (lo
+# que pide tu profesor). Si solo quieres Venice y arranques más rápidos, usa
+# SKIP_OLLAMA=1 y se omiten estos dos pasos (no se instala, ni descarga, ni
+# levanta nada local). Venice no depende de Ollama para funcionar.
+if [[ "$SKIP_OLLAMA" == "1" ]]; then
+  c_b "2-3/8  Motor local OMITIDO (SKIP_OLLAMA=1): solo Venice este arranque"
+  if [[ -z "${VENICE_API_KEY:-}" ]]; then
+    die "SKIP_OLLAMA=1 pero no hay clave de Venice: te quedarías sin ningún modelo. Configura Venice (bash venice.sh) o no uses SKIP_OLLAMA."
   fi
-  c_y "   preparando $MODEL (descarga/verificación; puede tardar varios minutos)..."
-  ollama pull "$MODEL" || true
+  warn "modelo LOCAL desactivado -> no podrás comparar local vs Venice en esta sesión"
+else
+  # ---------------------------------------------------------------- 2. Ollama -
+  c_b "2/8  Ollama (motor de inferencia)"
+  if have ollama; then ok "ya instalado"; else
+    curl -fsSL https://ollama.com/install.sh | sh
+    have ollama || die "falló la instalación de Ollama"
+    ok "instalado"
+  fi
+  # Reiniciamos serve para que use el OLLAMA_MODELS actual (una ejecución previa
+  # pudo arrancarlo apuntando a otra ruta, p.ej. el volumen de red).
+  pkill -x ollama 2>/dev/null || true; sleep 1
+  nohup ollama serve >"$OPT/ollama.log" 2>&1 &
+  for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && break; sleep 1; done
+  curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && ok "ollama serve activo en :11434 (modelos en $OLLAMA_MODELS)" || die "ollama serve no respondió (ver $OPT/ollama.log)"
+
+  # ------------------------------------------------------------ 3. modelo LLM -
+  c_b "3/8  Modelo de código: $MODEL"
   if ollama list 2>/dev/null | awk '{print $1}' | grep -qx "$MODEL"; then
-    ok "modelo listo"
+    ok "modelo ya descargado"
   else
-    die "no se pudo registrar el modelo $MODEL (revisa espacio en disco y permisos del store $OLLAMA_MODELS)"
+    # Reutilizar una descarga previa (p.ej. del volumen de red que falló por chmod)
+    # copiándola a un disco que SÍ permite permisos, para no bajar los GB otra vez.
+    if [[ "$OLLAMA_MODELS" != "$PREV_MODELS" && -d "$PREV_MODELS/blobs" ]]; then
+      c_y "   reutilizando descarga previa ($PREV_MODELS) -> $OLLAMA_MODELS (copia local, sin volver a bajar)..."
+      mkdir -p "$OLLAMA_MODELS"; cp -a "$PREV_MODELS/." "$OLLAMA_MODELS/" 2>/dev/null || true
+    fi
+    c_y "   preparando $MODEL (descarga/verificación; puede tardar varios minutos)..."
+    ollama pull "$MODEL" || true
+    if ollama list 2>/dev/null | awk '{print $1}' | grep -qx "$MODEL"; then
+      ok "modelo listo"
+    else
+      die "no se pudo registrar el modelo $MODEL (revisa espacio en disco y permisos del store $OLLAMA_MODELS)"
+    fi
   fi
 fi
 
@@ -331,7 +345,7 @@ c_g "============================================================"
 [[ $PERSIST -eq 1 ]] && echo "  Persistencia ..... SÍ  (/workspace permite chmod: modelo y herramientas persisten)" \
                       || echo "  Persistencia ..... PARCIAL (binarios en $LAB persisten; modelo/herramientas en disco local, se rehacen si PARAS el pod — tu Global volume no permite chmod. Para persistir el modelo usa un Volume disk)"
 echo "  Modelo LLM ....... $MODEL (Ollama, local, en $OLLAMA_MODELS)"
-[[ -n "${VENICE_API_KEY:-}" ]] && echo "  Venice (externo) . ACTIVO -> venice/$VENICE_MODEL (modelo por defecto; local con -m ollama/$MODEL)" \
+[[ -n "${VENICE_API_KEY:-}" ]] && echo "  Venice (externo) . CONFIGURADO -> venice/$VENICE_MODEL por defecto (prueba real: bash venice.sh; local con -m ollama/$MODEL)" \
                                || echo "  Venice (externo) . inactivo (actívalo con: bash venice.sh)"
 echo "  Agente ........... OpenCode   ($(have opencode && opencode --version 2>/dev/null|head -1 || echo 'instalar: npm i -g opencode-ai'))"
 echo "  RE / MCP ......... rea-agents@$REA_VERSION  ->  Ghidra $GHIDRA_VER + JDK $JDK_MAJOR"
