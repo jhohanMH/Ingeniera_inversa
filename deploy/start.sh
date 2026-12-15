@@ -10,8 +10,9 @@
 #  (así el entorno queda cargado en la terminal donde estás)
 # =============================================================================
 
-# Modelo que tienes desplegado. Cambia esta línea solo si usas otro.
-REA_MODEL="${MODEL:-qwen3-coder:30b-a3b-q8_0}"
+# Modelo que tienes desplegado (abliterado, con tool-calling). Cambia la línea
+# solo si usas otro. Si tienes clave de Venice, ésta manda sobre el local.
+REA_MODEL="${MODEL:-brianmatzelle/qwen3-coder-heretic:30b}"
 
 echo "==> Armando el laboratorio REA (reutiliza el modelo; no lo vuelve a bajar)..."
 echo "    Si el pod venía DETENIDO, esto tarda ~5 min. Si ya estaba armado, pocos segundos."

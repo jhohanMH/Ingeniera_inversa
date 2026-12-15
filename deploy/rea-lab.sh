@@ -22,7 +22,12 @@
 set -euo pipefail
 
 # ---------------------------------------------------------------- parámetros --
-MODEL="${MODEL:-qwen3-coder:30b}"          # modelo Ollama. 48GB VRAM -> prueba qwen3-coder:30b-a3b-q8_0
+# Modelo local por defecto: Qwen3-Coder-30B ABLITERADO (Heretic). Gratis, cabe
+# en 48GB (~19GB), 256K de contexto y — clave — conserva el tool-calling (trae
+# las directivas RENDERER/PARSER que Ollama necesita para anunciar 'tools').
+MODEL="${MODEL:-brianmatzelle/qwen3-coder-heretic:30b}"
+OLLAMA_CTX="${OLLAMA_CONTEXT_LENGTH:-65536}"   # contexto por defecto (OpenCode pide >=64k)
+MIN_OLLAMA="0.24"                              # el RENDERER/PARSER del modelo requiere Ollama >= 0.24
 REA_VERSION="${REA_VERSION:-7.0.0}"        # versión fijada de rea-agents
 NODE_MAJOR="${NODE_MAJOR:-24}"             # Node LTS compatible con REA (^22.23 || ^24 || >=26)
 GHIDRA_VER="${GHIDRA_VER:-12.2}"           # mínimo aceptado por REA: 12.2
@@ -140,37 +145,42 @@ if [[ "$SKIP_OLLAMA" == "1" ]]; then
   warn "modelo LOCAL desactivado -> no podrás comparar local vs Venice en esta sesión"
 else
   # ---------------------------------------------------------------- 2. Ollama -
-  c_b "2/8  Ollama (motor de inferencia)"
-  if have ollama; then ok "ya instalado"; else
+  c_b "2/8  Ollama (motor de inferencia, >= $MIN_OLLAMA)"
+  ollama_ver(){ ollama --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1; }
+  ver_lt(){ [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$1" ] && [ "$1" != "$2" ]; }
+  if have ollama && ! ver_lt "$(ollama_ver)" "$MIN_OLLAMA"; then
+    ok "ollama $(ollama_ver) (>= $MIN_OLLAMA)"
+  else
+    have ollama && c_y "   ollama $(ollama_ver) es anterior a $MIN_OLLAMA; actualizando (el modelo abliterado necesita RENDERER/PARSER)..."
     curl -fsSL https://ollama.com/install.sh | sh
     have ollama || die "falló la instalación de Ollama"
-    ok "instalado"
+    ver_lt "$(ollama_ver)" "$MIN_OLLAMA" && warn "ollama sigue en $(ollama_ver) (< $MIN_OLLAMA): el 'tools' del modelo podría no anunciarse" || ok "ollama $(ollama_ver)"
   fi
-  # Reiniciamos serve para que use el OLLAMA_MODELS actual (una ejecución previa
-  # pudo arrancarlo apuntando a otra ruta, p.ej. el volumen de red).
+  # Reiniciamos serve con el contexto por defecto que pide OpenCode (>=64k) y
+  # apuntando al OLLAMA_MODELS actual.
   pkill -x ollama 2>/dev/null || true; sleep 1
-  nohup ollama serve >"$OPT/ollama.log" 2>&1 &
+  OLLAMA_CONTEXT_LENGTH="$OLLAMA_CTX" nohup ollama serve >"$OPT/ollama.log" 2>&1 &
   for _ in $(seq 1 30); do curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && break; sleep 1; done
-  curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && ok "ollama serve activo en :11434 (modelos en $OLLAMA_MODELS)" || die "ollama serve no respondió (ver $OPT/ollama.log)"
+  curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1 && ok "ollama serve activo en :11434 (ctx=$OLLAMA_CTX, modelos en $OLLAMA_MODELS)" || die "ollama serve no respondió (ver $OPT/ollama.log)"
 
   # ------------------------------------------------------------ 3. modelo LLM -
-  c_b "3/8  Modelo de código: $MODEL"
+  c_b "3/8  Modelo de código (abliterado): $MODEL"
   if ollama list 2>/dev/null | awk '{print $1}' | grep -qx "$MODEL"; then
     ok "modelo ya descargado"
   else
-    # Reutilizar una descarga previa (p.ej. del volumen de red que falló por chmod)
-    # copiándola a un disco que SÍ permite permisos, para no bajar los GB otra vez.
-    if [[ "$OLLAMA_MODELS" != "$PREV_MODELS" && -d "$PREV_MODELS/blobs" ]]; then
-      c_y "   reutilizando descarga previa ($PREV_MODELS) -> $OLLAMA_MODELS (copia local, sin volver a bajar)..."
-      mkdir -p "$OLLAMA_MODELS"; cp -a "$PREV_MODELS/." "$OLLAMA_MODELS/" 2>/dev/null || true
-    fi
-    c_y "   preparando $MODEL (descarga/verificación; puede tardar varios minutos)..."
+    c_y "   descargando $MODEL (~19GB; puede tardar varios minutos)..."
     ollama pull "$MODEL" || true
     if ollama list 2>/dev/null | awk '{print $1}' | grep -qx "$MODEL"; then
       ok "modelo listo"
     else
-      die "no se pudo registrar el modelo $MODEL (revisa espacio en disco y permisos del store $OLLAMA_MODELS)"
+      die "no se pudo descargar $MODEL (revisa espacio en disco y el store $OLLAMA_MODELS)"
     fi
+  fi
+  # Comprobar que el modelo ANUNCIA tool-calling (si no, el agente no llama tools)
+  if ollama show "$MODEL" 2>/dev/null | grep -qiE '(^|[^a-z])tools([^a-z]|$)'; then
+    ok "tool-calling: el modelo anuncia 'tools' (el agente podrá llamar herramientas)"
+  else
+    warn "el modelo NO anuncia 'tools'. El agente no podrá llamar herramientas. ¿Ollama >= $MIN_OLLAMA? (ollama show $MODEL)"
   fi
 fi
 
@@ -346,6 +356,7 @@ export JAVA_HOME="$JAVA_HOME_DIR"
 export PATH="\$JAVA_HOME/bin:\$HOME/.opencode/bin:\$PATH"
 export REA_LAB="$LAB"
 export OLLAMA_MODELS="$OLLAMA_MODELS"
+export OLLAMA_CONTEXT_LENGTH="$OLLAMA_CTX"
 $( [[ -n "$JADX_JAR" ]] && echo "export REA_JADX_MCP_JAR=\"$JADX_JAR\"" )
 export VENICE_KEY_FILE="$VENICE_KEY_FILE"
 # Carga la clave de Venice desde el fichero si existe (no se guarda aquí en claro)
@@ -376,7 +387,7 @@ cat > "$OPT/start-web.sh" <<WEB
 #!/usr/bin/env bash
 set -e
 source "$PROFILE"
-pgrep -x ollama >/dev/null || nohup ollama serve >"$OPT/ollama.log" 2>&1 &
+pgrep -x ollama >/dev/null || OLLAMA_CONTEXT_LENGTH="\${OLLAMA_CONTEXT_LENGTH:-$OLLAMA_CTX}" nohup ollama serve >"$OPT/ollama.log" 2>&1 &
 exec ttyd -p ${TTYD_PORT} -c ${TTYD_USER}:${TTYD_PASS} -W \\
   bash -lc 'cd "$REA_LAB"; echo "Laboratorio REA listo. Ejecuta:  opencode"; exec bash'
 WEB
@@ -396,7 +407,7 @@ c_g " LABORATORIO REA DESPLEGADO"
 c_g "============================================================"
 [[ $PERSIST -eq 1 ]] && echo "  Persistencia ..... SÍ  (/workspace permite chmod: modelo y herramientas persisten)" \
                       || echo "  Persistencia ..... PARCIAL (binarios en $LAB persisten; modelo/herramientas en disco local, se rehacen si PARAS el pod — tu Global volume no permite chmod. Para persistir el modelo usa un Volume disk)"
-echo "  Modelo LLM ....... $MODEL (Ollama, local, en $OLLAMA_MODELS)"
+echo "  Modelo LLM ....... $MODEL (Ollama local, abliterado, ctx=$OLLAMA_CTX)"
 [[ -n "${VENICE_API_KEY:-}" ]] && echo "  Venice (externo) . CONFIGURADO -> venice/$VENICE_MODEL por defecto (prueba real: bash venice.sh; local con -m ollama/$MODEL)" \
                                || echo "  Venice (externo) . inactivo (actívalo con: bash venice.sh)"
 echo "  Agente ........... OpenCode   ($(have opencode && opencode --version 2>/dev/null|head -1 || echo 'instalar: npm i -g opencode-ai'))"
@@ -409,8 +420,7 @@ echo "  ACCESO DESDE LA TABLET (navegador):"
 echo "    1. En RunPod, expón el puerto HTTP $TTYD_PORT (Connect -> HTTP $TTYD_PORT)."
 echo "    2. Abre la URL https://<ID-del-pod>-$TTYD_PORT.proxy.runpod.net"
 echo "    3. Usuario: $TTYD_USER    Contraseña: $TTYD_PASS"
-echo "    4. En la terminal del navegador escribe:  opencode"
-echo "       elige el proveedor 'Ollama (local)' y el modelo $MODEL."
+echo "    4. En la terminal del navegador escribe:  opencode  (usa $MODEL por defecto)."
 echo
 echo "  Comprobar estado en cualquier momento:   bash $0 --check"
 c_g "============================================================"
