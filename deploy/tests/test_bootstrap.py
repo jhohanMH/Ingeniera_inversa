@@ -57,7 +57,7 @@ class BootstrapTest(unittest.TestCase):
             "pkill",
         ):
             self.stub(cmd, "echo unexpected >> events; exit 1")
-        self.stub("node", "echo v24.0.1")
+        self.stub("node", "echo v24.22.3")
         self.stub(
             "npx",
             """
@@ -120,6 +120,19 @@ esac
         result = self.run_lab("--check", status=1)
         self.assertIn("Falta o falla: JDK", result.stderr)
         self.assertEqual(before, set(self.root.rglob("*")))
+
+    def test_node_engine_boundaries(self):
+        self.install_stubs()
+        self.run_lab()
+        for version in ("22.23.3", "23.9.0", "24.0.1", "24.22.0", "25.0.0", "26.12.0"):
+            with self.subTest(node=version):
+                self.stub("node", f"echo v{version}")
+                result = self.run_lab("--check", status=1)
+                self.assertIn("Falta o falla: Node compatible", result.stderr)
+        for version in ("22.23.4", "24.22.1", "24.24.0", "26.12.1", "27.0.0"):
+            with self.subTest(node=version):
+                self.stub("node", f"echo v{version}")
+                self.run_lab("--check")
 
     def test_start_twice_and_check(self):
         self.install_stubs()

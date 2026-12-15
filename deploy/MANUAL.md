@@ -34,6 +34,9 @@
 - `bash /workspace/rea-lab.sh --check` realiza comprobaciones locales sin
   descargar software. Devuelve estado distinto de cero si faltan requisitos
   del laboratorio completo. La ausencia del JAR de JADX es un aviso.
+- El diagnóstico usa el rango de Node publicado por
+  [REA 7.0.0](https://registry.npmjs.org/rea-agents/7.0.0)
+  (`^22.23.4 || ^24.22.1 || >=26.12.1`).
 - El arranque completo configura Ollama local, Node, OpenCode, REA MCP,
   Ghidra y el JDK. El perfil indica la configuración propia del laboratorio
   mediante `OPENCODE_CONFIG`. El JAR de

@@ -86,12 +86,16 @@ jar_ok(){
     printf '%s  %s\n' "$JADX_SHA256" "$1" | sha256sum -c --status 2>/dev/null
 }
 node_ok(){
-  local version major minor
+  # engines.node en los metadatos publicados de rea-agents 7.0.0 y 7.1.0.
+  local version major minor patch
   version=$(node -v 2>/dev/null) || return 1
-  [[ $version =~ ^v([0-9]+)\.([0-9]+)\.[0-9]+$ ]] || return 1
+  [[ $version =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || return 1
   major=${BASH_REMATCH[1]}
   minor=${BASH_REMATCH[2]}
-  (( (major == 22 && minor >= 23) || major == 24 || major >= 26 ))
+  patch=${BASH_REMATCH[3]}
+  (( (major == 22 && (minor > 23 || (minor == 23 && patch >= 4))) ||
+     (major == 24 && (minor > 22 || (minor == 22 && patch >= 1))) ||
+     (major == 26 && (minor > 12 || (minor == 12 && patch >= 1))) || major > 26 ))
 }
 ollama_api(){
   curl -qfsS --noproxy '*' --max-time 5 "http://127.0.0.1:11434/api/$1" 2>/dev/null
@@ -201,7 +205,7 @@ if ! node_ok; then
   fetch "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" "$stage/node.sh" || die "No se pudo descargar el instalador de Node"
   bash "$stage/node.sh"
   apt-get install -y -qq nodejs >/dev/null
-  node_ok || die "Se requiere Node ^22.23, ^24 o >=26"
+  node_ok || die "Se requiere Node ^22.23.4, ^24.22.1 o >=26.12.1"
 fi
 have npx || die "Falta npx"
 
