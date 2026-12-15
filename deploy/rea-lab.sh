@@ -176,11 +176,13 @@ else
       die "no se pudo descargar $MODEL (revisa espacio en disco y el store $OLLAMA_MODELS)"
     fi
   fi
-  # Comprobar que el modelo ANUNCIA tool-calling (si no, el agente no llama tools)
-  if ollama show "$MODEL" 2>/dev/null | grep -qiE '(^|[^a-z])tools([^a-z]|$)'; then
+  # Comprobar que el modelo ANUNCIA tool-calling. Usamos la API (/api/show), que
+  # es fiable; 'ollama show' por tubería puede no mostrar Capabilities.
+  _caps="$(curl -fsS http://127.0.0.1:11434/api/show -d "{\"model\":\"$MODEL\"}" 2>/dev/null)"
+  if printf '%s' "$_caps" | grep -qi '"tools"' || ollama show "$MODEL" 2>&1 | grep -qiw tools; then
     ok "tool-calling: el modelo anuncia 'tools' (el agente podrá llamar herramientas)"
   else
-    warn "el modelo NO anuncia 'tools'. El agente no podrá llamar herramientas. ¿Ollama >= $MIN_OLLAMA? (ollama show $MODEL)"
+    warn "no pude confirmar 'tools' automáticamente. Compruébalo a mano:  ollama show $MODEL  (busca 'tools' en Capabilities)"
   fi
 fi
 
