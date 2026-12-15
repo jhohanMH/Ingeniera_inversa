@@ -36,7 +36,11 @@
   del laboratorio completo. La ausencia del JAR de JADX es un aviso.
 - El arranque completo configura Ollama local, Node, OpenCode, REA MCP,
   Ghidra y el JDK. El perfil indica la configuración propia del laboratorio
-  mediante `OPENCODE_CONFIG`. Se omite el JAR de JADX si falla su SHA-256.
+  mediante `OPENCODE_CONFIG`. El JAR de
+  [JADX headless MCP 0.8.1](https://github.com/1013503897/jadx-headless-mcp/releases/tag/v0.8.1)
+  se omite si falla su SHA-256. Esta versión cierra el servidor al terminar
+  la entrada estándar. Si defines `TEST_JADX_HEADLESS_JAR` con la ruta al JAR
+  oficial, la suite prueba el inicio y el cierre sin abrir un APK.
   Un aviso de REA doctor deja la integración MCP sin verificar.
 - Para cambiar de modelo local define `MODEL` al iniciar. Para reutilizar
   herramientas instaladas sin pasar por el instalador usa `--local`.

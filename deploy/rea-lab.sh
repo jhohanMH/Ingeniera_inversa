@@ -26,7 +26,7 @@ REA_VERSION="${REA_VERSION:-7.0.0}"
 NODE_MAJOR="${NODE_MAJOR:-24}"
 GHIDRA_VER="${GHIDRA_VER:-12.2}"
 JDK_MAJOR="${JDK_MAJOR:-25}"
-JADX_VER="${JADX_VER:-0.8.0}"
+JADX_VER="${JADX_VER:-0.8.1}"
 SKIP_OLLAMA="${SKIP_OLLAMA:-0}"
 PROFILE="${REA_PROFILE:-/etc/profile.d/rea-lab.sh}"
 # El proveedor externo es opcional. Solo OpenCode, al ejecutarse, necesita la
@@ -74,7 +74,13 @@ OC_CFG="$OPT/opencode-rea.json"
 JADX_DIR="$OPT/android"
 JADX_JAR="$JADX_DIR/jadx-headless-mcp-${JADX_VER}-all.jar"
 JADX_URL="${JADX_URL:-https://github.com/1013503897/jadx-headless-mcp/releases/download/v${JADX_VER}/jadx-headless-mcp-${JADX_VER}-all.jar}"
-JADX_SHA256="${JADX_SHA256:-4b9a01c23845c123c217840182d2b5f2c26a7ca20dec3d08810b310fc80a2372}"  # solo 0.8.0
+# SHA-256 de los artefactos all.jar publicados en los releases oficiales.
+case "$JADX_VER" in
+  0.8.1) jar_sha=1348266d3a49df95b1547a244711b5dd19108a931e8da62271d8b60389096b10 ;;
+  0.8.0) jar_sha=4b9a01c23845c123c217840182d2b5f2c26a7ca20dec3d08810b310fc80a2372 ;;
+  *) jar_sha="" ;;
+esac
+JADX_SHA256="${JADX_SHA256:-$jar_sha}"
 jar_ok(){
   [[ -f "$1" && ! -L "$1" && -s "$1" && $JADX_SHA256 =~ ^[[:xdigit:]]{64}$ ]] &&
     printf '%s  %s\n' "$JADX_SHA256" "$1" | sha256sum -c --status 2>/dev/null

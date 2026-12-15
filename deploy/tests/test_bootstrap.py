@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import os
+import select
 import shutil
 import subprocess
 import sys
@@ -150,10 +152,54 @@ source "$REA_PROFILE"
             check=True,
         )
 
+    @unittest.skipUnless(os.getenv("TEST_JADX_HEADLESS_JAR"), "requiere el JAR oficial y Java")
+    def test_jadx_headless_stops_on_eof(self):
+        jar = Path(os.environ["TEST_JADX_HEADLESS_JAR"]).resolve()
+        digest = hashlib.sha256(jar.read_bytes()).hexdigest()
+        self.assertIn(f"0.8.1) jar_sha={digest} ", SCRIPT.read_text())
+        request = {
+            "method": "initialize",
+            "jsonrpc": "2.0",
+            "id": 1,
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "test", "version": "1"},
+            },
+        }
+        with subprocess.Popen(
+            [
+                "java",
+                "-XX:-UsePerfData",
+                f"-Djava.io.tmpdir={self.root}",
+                f"-Duser.home={self.root}",
+                "-jar",
+                jar,
+            ],
+            cwd=self.root,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env={"HOME": str(self.root), "PATH": os.environ["PATH"]},
+        ) as server:
+            try:
+                server.stdin.write((json.dumps(request) + "\n").encode())
+                server.stdin.flush()
+                self.assertTrue(select.select([server.stdout], [], [], 15)[0])
+                response = json.loads(server.stdout.readline())
+                self.assertEqual(response["id"], 1)
+                self.assertIn("result", response)
+                server.stdin.write(b'{"method":"notifications/initialized","jsonrpc":"2.0"}\n')
+                server.stdin.close()
+                self.assertEqual(server.wait(timeout=6), 0)
+            finally:
+                if server.poll() is None:
+                    server.kill()
+
     def test_invalid_jar_not_advertised(self):
         self.install_stubs()
         (self.root / "ready").touch()
-        jar = self.opt / "android/jadx-headless-mcp-0.8.0-all.jar"
+        jar = self.opt / "android/jadx-headless-mcp-0.8.1-all.jar"
         jar.parent.mkdir()
         jar.write_bytes(b"invalid")
         self.env.update(REA_JADX_MCP_JAR=str(jar), DOWNLOAD="invalid")
