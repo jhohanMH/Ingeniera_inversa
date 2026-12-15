@@ -57,6 +57,23 @@ JAVA_HOME_DIR="$OPT/jdk-${JDK_MAJOR}"
 GHIDRA_DIR="$OPT/ghidra_${GHIDRA_VER}_PUBLIC"
 PROFILE="/etc/profile.d/rea-lab.sh"
 
+# -------------------------------------------------- proveedor externo: Venice --
+# Opcional. Si existe una clave de Venice (en VENICE_API_KEY o en el fichero
+# VENICE_KEY_FILE), el laboratorio añade Venice como proveedor de OpenCode (API
+# externa, compatible con OpenAI) y lo deja como modelo por defecto. El modelo
+# local (Ollama) sigue disponible para comparar. Sin clave, todo sigue local.
+VENICE_KEY_FILE="${VENICE_KEY_FILE:-/workspace/.venice_key}"
+VENICE_MODEL_FILE="${VENICE_MODEL_FILE:-/workspace/.venice_model}"
+VENICE_BASE="${VENICE_BASE:-https://api.venice.ai/api/v1}"
+if [[ -z "${VENICE_API_KEY:-}" && -s "$VENICE_KEY_FILE" ]]; then
+  VENICE_API_KEY="$(tr -d ' \t\r\n' < "$VENICE_KEY_FILE")"
+fi
+VENICE_MODEL="${VENICE_MODEL:-}"
+if [[ -z "$VENICE_MODEL" && -s "$VENICE_MODEL_FILE" ]]; then
+  VENICE_MODEL="$(tr -d ' \t\r\n' < "$VENICE_MODEL_FILE")"
+fi
+[[ -z "$VENICE_MODEL" ]] && VENICE_MODEL="glm-4.6"
+
 CHECK_ONLY=0; [[ "${1:-}" == "--check" ]] && CHECK_ONLY=1
 
 c_g(){ printf '\033[32m%s\033[0m\n' "$*"; }; c_y(){ printf '\033[33m%s\033[0m\n' "$*"; }
@@ -199,20 +216,48 @@ fi
 
 OC_DIR="$HOME/.config/opencode"; mkdir -p "$OC_DIR"
 OC_CFG="$OC_DIR/opencode.json"
-# Escribimos la config directamente (registro manual de MCP, sin paso interactivo):
-cat > "$OC_CFG" <<JSON
-{
-  "\$schema": "https://opencode.ai/config.json",
-  "model": "ollama/${MODEL}",
-  "provider": {
-    "ollama": {
+
+# El proveedor local (Ollama) está SIEMPRE presente.
+OLLAMA_PROV='    "ollama": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "Ollama (local)",
       "options": { "baseURL": "http://127.0.0.1:11434/v1" },
       "models": {
-        "${MODEL}": { "name": "${MODEL} (local)", "tools": true }
+        "'"${MODEL}"'": { "name": "'"${MODEL}"' (local)", "tools": true }
       }
-    }
+    }'
+
+# Si hay clave de Venice, añadimos ese proveedor (externo, compatible con OpenAI)
+# y lo dejamos como modelo por defecto. La clave NO se escribe en la config: se
+# lee en tiempo de ejecución de la variable VENICE_API_KEY (ver $PROFILE).
+if [[ -n "${VENICE_API_KEY:-}" ]]; then
+  DEFAULT_MODEL="venice/${VENICE_MODEL}"
+  VENICE_PROV=',
+    "venice": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Venice (externo)",
+      "options": {
+        "baseURL": "'"${VENICE_BASE}"'",
+        "apiKey": "{env:VENICE_API_KEY}"
+      },
+      "models": {
+        "'"${VENICE_MODEL}"'": { "name": "'"${VENICE_MODEL}"' (Venice)", "tools": true }
+      }
+    }'
+  _venmsg="por defecto venice/${VENICE_MODEL}; local disponible con  -m ollama/${MODEL}"
+else
+  DEFAULT_MODEL="ollama/${MODEL}"
+  VENICE_PROV=""
+  _venmsg="por defecto ollama/${MODEL} (sin Venice; para activarlo: bash venice.sh)"
+fi
+
+# Escribimos la config directamente (registro manual de MCP, sin paso interactivo):
+cat > "$OC_CFG" <<JSON
+{
+  "\$schema": "https://opencode.ai/config.json",
+  "model": "${DEFAULT_MODEL}",
+  "provider": {
+${OLLAMA_PROV}${VENICE_PROV}
   },
   "mcp": {
     "rea": {
@@ -228,7 +273,7 @@ cat > "$OC_CFG" <<JSON
   }
 }
 JSON
-ok "config escrita en $OC_CFG (modelo=$MODEL, MCP=rea)"
+ok "config escrita en $OC_CFG ($_venmsg, MCP=rea)"
 
 # ------------------------------------------------- entorno persistente global -
 cat > "$PROFILE" <<ENV
@@ -238,6 +283,9 @@ export JAVA_HOME="$JAVA_HOME_DIR"
 export PATH="\$JAVA_HOME/bin:\$HOME/.opencode/bin:\$PATH"
 export REA_LAB="$LAB"
 export OLLAMA_MODELS="$OLLAMA_MODELS"
+export VENICE_KEY_FILE="$VENICE_KEY_FILE"
+# Carga la clave de Venice desde el fichero si existe (no se guarda aquí en claro)
+[ -s "\$VENICE_KEY_FILE" ] && export VENICE_API_KEY="\$(tr -d ' \t\r\n' < "\$VENICE_KEY_FILE")"
 ENV
 ok "entorno persistente en $PROFILE"
 
@@ -283,6 +331,8 @@ c_g "============================================================"
 [[ $PERSIST -eq 1 ]] && echo "  Persistencia ..... SÍ  (/workspace permite chmod: modelo y herramientas persisten)" \
                       || echo "  Persistencia ..... PARCIAL (binarios en $LAB persisten; modelo/herramientas en disco local, se rehacen si PARAS el pod — tu Global volume no permite chmod. Para persistir el modelo usa un Volume disk)"
 echo "  Modelo LLM ....... $MODEL (Ollama, local, en $OLLAMA_MODELS)"
+[[ -n "${VENICE_API_KEY:-}" ]] && echo "  Venice (externo) . ACTIVO -> venice/$VENICE_MODEL (modelo por defecto; local con -m ollama/$MODEL)" \
+                               || echo "  Venice (externo) . inactivo (actívalo con: bash venice.sh)"
 echo "  Agente ........... OpenCode   ($(have opencode && opencode --version 2>/dev/null|head -1 || echo 'instalar: npm i -g opencode-ai'))"
 echo "  RE / MCP ......... rea-agents@$REA_VERSION  ->  Ghidra $GHIDRA_VER + JDK $JDK_MAJOR"
 echo "  Carpeta de trabajo $LAB   (deja aquí los binarios a analizar)"
