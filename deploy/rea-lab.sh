@@ -72,7 +72,7 @@ VENICE_MODEL="${VENICE_MODEL:-}"
 if [[ -z "$VENICE_MODEL" && -s "$VENICE_MODEL_FILE" ]]; then
   VENICE_MODEL="$(tr -d ' \t\r\n' < "$VENICE_MODEL_FILE")"
 fi
-[[ -z "$VENICE_MODEL" ]] && VENICE_MODEL="glm-4.6"
+[[ -z "$VENICE_MODEL" ]] && VENICE_MODEL="glm-5-3-flash-uncensored"
 
 CHECK_ONLY=0; [[ "${1:-}" == "--check" ]] && CHECK_ONLY=1
 

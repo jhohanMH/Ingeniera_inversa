@@ -60,8 +60,13 @@ if [[ -z "$glm_ids" ]]; then
   exit 1
 fi
 
-# Preferimos glm-4.6 si está; si no, el primero de la lista.
-chosen="$(printf '%s\n' "$glm_ids" | grep -ix 'glm-4.6' || true)"
+# Elegimos el modelo: 1) el que pidas en VENICE_MODEL si está en tu catálogo,
+# 2) un GLM 5.3 Flash (el que suele indicar el profesor), 3) el primer GLM.
+chosen=""
+if [[ -n "${VENICE_MODEL:-}" ]]; then
+  chosen="$(printf '%s\n' "$glm_ids" | grep -ix "${VENICE_MODEL}" || true)"
+fi
+[[ -n "$chosen" ]] || chosen="$(printf '%s\n' "$glm_ids" | grep -i 'glm-5-3.*flash' | head -1 || true)"
 [[ -n "$chosen" ]] || chosen="$(printf '%s\n' "$glm_ids" | head -1)"
 printf '%s' "$chosen" > "$MODEL_FILE"
 
