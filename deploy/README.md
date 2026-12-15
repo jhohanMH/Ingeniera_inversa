@@ -69,75 +69,72 @@ bash rea-lab.sh --check     # diagnostica Ollama, modelo, Node, Ghidra, JDK, tty
 
 ---
 
-## Analizar un APK (determinista, **sin Skills de OpenCode**)
+## Analizar un APK (**sin Skills de OpenCode**)
 
-El análisis de APK **no usa Skills de OpenCode, ni `prompt.txt`, ni
-`rea_start_build_computer`**. Hay dos caminos, y puedes combinarlos:
+No se usan Skills de OpenCode, ni `prompt.txt`, ni `rea_start_build_computer`.
+Dos comandos cortos (pensados para la terminal web del móvil, sin pegar bloques largos):
 
-### A) Modo bash (recomendado para empezar) — `nexus-analyze`
-Todo es `bash + unzip + strings` (+ `jadx` si lo instalas como CLI). Es
-determinista: mismas entradas → mismo informe. Acepta **APK** y contenedores
-**XAPK/APKS** (base + splits); si no hay manifiesto pero sí código, hace un
-análisis **parcial** en vez de abortar.
-
+### Flujo en 4 comandos
 ```bash
-# 1) Deja el archivo en la carpeta de trabajo (persiste aunque pares el pod):
-#    /workspace/lab/app.apk   (o .xapk / .apks)
-# 2) Ejecuta:
-nexus-analyze                     # autodetecta el 1er contenedor válido en /workspace/lab
-#    (equivale a:  bash /workspace/analyze-apk.sh)
-#    o apunta a uno concreto:
-APK_PATH=/workspace/lab/app.apk bash /workspace/analyze-apk.sh
+# 1) Actualiza los scripts desde GitHub (raw) a /workspace:
+RAW=https://raw.githubusercontent.com/jhohanMH/Ingeniera_inversa/ccr-bf5a836c-mrop3o/deploy
+for f in analyze-apk.sh run-agent-report.sh start.sh AGENTS.md; do curl -fsSL "$RAW/$f" -o "/workspace/$f"; done
+
+# 2) Carga el laboratorio (crea los comandos nexus-analyze / nexus-report):
+source /workspace/start.sh
+
+# 3) Con el APK ya en /workspace/lab, análisis bash determinista:
+nexus-analyze
+
+# 4) Informe final con el agente (sin Skills) y lectura:
+nexus-report
+cat /workspace/lab/reports/final.md
 ```
+Acepta **APK** y contenedores **XAPK/APKS** (base + splits); si no hay manifiesto
+pero sí código, hace análisis **parcial** en vez de abortar. Autodetecta el primer
+`*.apk/*.xapk/*.apks` válido (o usa `APK_PATH=/workspace/lab/app.apk`).
 
-Genera en `/workspace/lab/reports/`:
-- `apk_report.md` — informe completo con: **(a)** paquete, permisos y componentes;
-  **(b)** URLs/endpoints (http/https/ws/wss); **(c)** claves/tokens y SDKs
-  (Firebase, Agora…); **(d)** protecciones (CertificatePinner, TrustManager,
-  SSLContext, SafetyNet, Play Integrity, RootBeer, isRooted, Frida, Xposed);
-  **(e)** librerías nativas `.so`; **(f)** si existe `jadx` CLI, DEX descompilado
-  en `/workspace/lab/jadx_out` + búsqueda en el código.
-- Ficheros sueltos: `urls.txt`, `keys.txt`, `protections.txt`, `so.txt`,
-  `components.txt` y `apk_diag.txt` (diagnóstico: modo, integridad `unzip -t`,
-  APKs internos del contenedor).
-- `/workspace/lab/ext/` con el manifiesto, los `classes*.dex` y las `lib/*/*.so`.
+### `nexus-analyze` — bash determinista (sin IA)
+`bash + unzip + strings` (+ `jadx` si está como CLI). Genera en `/workspace/lab/reports/`:
 
-> La validación lista el índice del ZIP a un fichero (`unzip -Z1`) y comprueba con
-> `grep -Fxq` — **no** usa `unzip -l | grep -q` (eso, bajo `pipefail`, da SIGPIPE y
-> un falso "no es un APK").
->
-> El manifiesto binario (AXML) se lee por heurística de `strings`. Para un paquete,
-> permisos y `exported` exactos, instala `jadx` CLI (`apt-get install -y jadx`) o
-> `aapt`; el script los usará automáticamente si están presentes.
+| Fichero | Contenido |
+|---|---|
+| `apk_report.md` | Informe legible: paquete, permisos, componentes, URLs, claves/SDKs, protecciones, `.so`, IL2CPP/jadx |
+| `urls.txt` | URLs/endpoints `http/https/ws/wss` y hosts únicos |
+| `keys.txt` | Posibles secretos (patrones) y SDKs referenciados |
+| `protections.txt` | Pinning, root/SafetyNet/Play Integrity, anti-Frida/Xposed/debug (por cadenas) |
+| `so.txt` | Librerías nativas `.so` y tamaños |
+| `components.txt` | Package, permisos y componentes (heurística del manifiesto) |
+| `native_strings.txt` | `strings -n 6` de librerías nativas relevantes (Agora/Firebase/…) |
+| `il2cpp_strings.txt` | Unity IL2CPP: strings de `libil2cpp.so` + `global-metadata.dat` |
+| `apk_diag.txt` | Diagnóstico: modo, integridad `unzip -t`, APKs internos, estado de jadx |
+| *(si hay jadx CLI)* | `endpoints_jadx.txt`, `secrets_jadx.txt`, `protections_jadx.txt`, `manifest_decoded.txt`, `exported.txt` |
 
-### A-bis) Análisis profundo — `nexus-deep`
-Amplía el modo bash con descompilación y extracción avanzada (más lento; úsalo
-cuando `nexus-analyze` ya te dio el mapa):
+Evidencia cruda en `/workspace/lab/ext/` (manifiesto, `classes*.dex`, `lib/*/*.so`, `il2cpp/`).
 
-```bash
-nexus-deep                        # usa el APK ya resuelto por nexus-analyze
-#    (equivale a:  bash /workspace/deep-apk.sh)
-```
-- **Instala/verifica `jadx` CLI** (apt o release oficial de GitHub). Si no hay red
-  o Java, continúa solo con `strings`. Desactívalo con `JADX_INSTALL=0`.
-- Con jadx: descompila el APK base (`--no-res`) a `/workspace/lab/jadx_out` y genera
-  `manifest_decoded.txt`, `exported.txt` (componentes `exported="true"`),
-  `endpoints_jadx.txt`, `secrets_jadx.txt`, `protections_jadx.txt`.
-- **Unity IL2CPP**: si detecta `libil2cpp.so` / `global-metadata.dat`, los copia a
-  `/workspace/lab/ext/il2cpp/`; ejecuta **Il2CppDumper** si está disponible
-  (`il2cpp_dump.cs`), y siempre vuelca `il2cpp_strings.txt`.
-- `native_strings.txt`: `strings -n 6` de las librerías nativas relevantes
-  (Agora, Firebase, Flutter, OpenSSL…).
+> Validación robusta: lista el índice con `unzip -Z1 > /tmp/apk_entries.txt` y comprueba
+> con `grep -Fxq` — **no** usa `unzip -l | grep -q` (eso, bajo `pipefail`, da SIGPIPE y un
+> falso "no es un APK"). El manifiesto binario (AXML) se lee por heurística de `strings`;
+> para `package`/`exported` exactos instala `jadx` CLI o `aapt` (el script los usa solo).
+> En el Pod, JADX está como **MCP headless** (no CLI): la descompilación completa la hace
+> el agente de REA/JADX vía `nexus-report`.
 
-### B) Modo agente (OpenCode + REA/JADX por MCP)
-El agente **debe** regirse por `deploy/AGENTS.md` (prohíbe Skills,
-`rea_start_build_computer` e inventar datos; obliga a citar evidencia de
-`/workspace/lab/reports/`). `start.sh` copia ese archivo a `/workspace/lab/AGENTS.md`
-para que OpenCode lo lea. Lanza el agente partiendo del informe bash:
+### `nexus-report` — informe final con el agente (sin Skills)
+Lanza OpenCode en modo **no interactivo** con el prompt preinstalado en
+`/workspace/lab/agent_prompt.txt` (lo crea si no existe; puedes editarlo). El agente
+lee `reports/` y `jadx_out/`, confirma con las herramientas MCP de **REA/JADX** los
+componentes exported reales, protecciones, endpoints propios vs. SDKs, secretos reales
+e IL2CPP/nativos, y redacta **`/workspace/lab/reports/final.md`** con evidencia citada
+y plantillas PoC de **laboratorio** (Frida/ADB/repackaging teóricos, sin ejecutar ataques
+externos). Las reglas están en `deploy/AGENTS.md` (prohíbe Skills y `rea_start_build_computer`).
 
-```bash
-opencode run "Lee reports/apk_report.md y profundiza con las herramientas de REA/JADX (inspect_android_package, inspect_android_class, inspect_android_method). NO uses Skills ni rea_start_build_computer. Cita evidencia."
-```
+Al terminar, **apaga el Pod** (RunPod → **Stop**) para dejar de pagar GPU; `/workspace`
+persiste (scripts, modelo y `lab/`).
+
+> **Seguridad / claves.** Se eliminó del repo un fichero de prompt que pudo contener
+> claves API. Borrarlo del árbol **no** las quita del historial de git: si esas claves
+> eran reales, **rótalas/revócalas** en su proveedor. No guardes credenciales en archivos
+> versionados; pásalas por variables de entorno o ficheros fuera del repo.
 
 ---
 

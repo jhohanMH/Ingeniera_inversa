@@ -26,12 +26,22 @@ if [ -f /etc/profile.d/rea-lab.sh ]; then
   source /etc/profile.d/rea-lab.sh
   [ -n "$REA_LAB" ] && cd "$REA_LAB"
 
-  # --- Comandos 'nexus-analyze' (rápido) y 'nexus-deep' (profundo) ------------
-  # Análisis de APK SIN Skills de OpenCode. Localiza cada script junto a este
-  # fichero, en /workspace o en el LAB, y lo expone como comando.
-  _install_cmd(){  # $1=nombre_comando  $2=nombre_script.sh
+  # --- Instalar scripts del pipeline de APK (SIN Skills de OpenCode) ----------
+  # Copia los scripts a /workspace (si se ejecuta desde el repo) y AGENTS.md al LAB.
+  for f in AGENTS.md analyze-apk.sh run-agent-report.sh; do
+    src="$SELF_DIR/$f"; dst="/workspace/$f"
+    [ -f "$src" ] && [ "$src" != "$dst" ] && [ -w /workspace ] && cp -f "$src" "$dst" 2>/dev/null || true
+  done
+  chmod +x /workspace/analyze-apk.sh /workspace/run-agent-report.sh 2>/dev/null || true
+  # AGENTS.md donde OpenCode lo lee (el LAB), para que NUNCA use Skills ni build_computer.
+  for a in /workspace/AGENTS.md "$SELF_DIR/AGENTS.md"; do
+    [ -f "$a" ] && [ -n "${REA_LAB:-}" ] && [ -w "${REA_LAB:-/nonexistent}" ] && { cp -f "$a" "$REA_LAB/AGENTS.md" 2>/dev/null; break; }
+  done
+
+  # Comandos cortos: nexus-analyze (bash determinista) y nexus-report (agente -> final.md)
+  _install_cmd(){  # $1=comando  $2=script.sh
     local found=""
-    for c in "$SELF_DIR/$2" "/workspace/$2" "${REA_LAB:-/workspace/lab}/$2"; do
+    for c in "/workspace/$2" "$SELF_DIR/$2" "${REA_LAB:-/workspace/lab}/$2"; do
       [ -f "$c" ] && { found="$c"; break; }
     done
     [ -n "$found" ] || return 0
@@ -42,13 +52,7 @@ if [ -f /etc/profile.d/rea-lab.sh ]; then
     alias "$1=bash '$found'"   # también en esta sesión, por si /usr/local/bin no es escribible
   }
   _install_cmd nexus-analyze analyze-apk.sh
-  _install_cmd nexus-deep    deep-apk.sh
-
-  # Copia las reglas del agente (AGENTS.md) donde OpenCode las lee (el LAB),
-  # para que NUNCA use Skills ni rea_start_build_computer.
-  if [ -f "$SELF_DIR/AGENTS.md" ] && [ -n "${REA_LAB:-}" ] && [ -w "${REA_LAB:-/nonexistent}" ]; then
-    cp -f "$SELF_DIR/AGENTS.md" "$REA_LAB/AGENTS.md" 2>/dev/null || true
-  fi
+  _install_cmd nexus-report  run-agent-report.sh
 
   echo
   echo "============================================================"
@@ -56,10 +60,11 @@ if [ -f /etc/profile.d/rea-lab.sh ]; then
   echo "  Modelo ..... $REA_MODEL"
   echo "  Carpeta .... ${REA_LAB:-/workspace/lab}  (deja aquí tus binarios)"
   echo "------------------------------------------------------------"
-  echo "  Analizar un APK (determinista, SIN Skills de OpenCode):"
+  echo "  Analizar un APK (SIN Skills de OpenCode):"
   echo "    1) Pon el .apk/.xapk/.apks en ${REA_LAB:-/workspace/lab}"
-  echo "    2) nexus-analyze            # rápido: reports/apk_report.md + *.txt"
-  echo "    3) nexus-deep               # profundo: jadx, IL2CPP, strings nativas"
+  echo "    2) nexus-analyze            # bash determinista -> reports/apk_report.md + *.txt"
+  echo "    3) nexus-report             # agente -> reports/final.md (informe final)"
+  echo "    4) cat ${REA_LAB:-/workspace/lab}/reports/final.md"
   echo
   echo "  Analizar un binario nativo con el agente:"
   echo "    opencode run \"Analiza 'archivo' con REA: formato, entry point"

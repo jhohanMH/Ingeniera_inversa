@@ -22,16 +22,24 @@ este laboratorio. Colócalo donde se ejecuta `opencode` (p. ej. `/workspace/lab/
 - ✅ Trabaja con **bash + unzip + strings** y con las herramientas MCP de **REA/JADX**
   (`inspect_android_package`, `search_android_classes`, `inspect_android_class`,
   `inspect_android_method`, `trace_android_references`, `inspect_apk_signature`).
-- ✅ Antes de razonar, ejecuta el análisis determinista:
+- ✅ Antes de razonar, ejecuta el análisis determinista y parte de su evidencia:
   ```bash
   nexus-analyze            # o: bash /workspace/analyze-apk.sh
   ```
-  y parte de `/workspace/lab/reports/apk_report.md`.
+- ✅ **Lee** `/workspace/lab/reports/` (apk_report.md y todos los .txt) y, si existe,
+  `/workspace/lab/jadx_out/sources` como fuente de verdad del código.
 - ✅ **Cita evidencia** para toda afirmación: ruta de archivo, clase/método, o la
   línea de `/workspace/lab/reports/` de donde sale. Sin evidencia, no es un hallazgo.
-- ✅ Si falta una herramienta (p. ej. `jadx` CLI), dilo claramente en vez de suponer.
+- ✅ Si falta una herramienta (p. ej. `jadx` CLI), dilo como **limitación** en vez de suponer.
+
+## Alcance ofensivo (solo laboratorio)
+Como es un APK propio/autorizado en un laboratorio aislado, puedes incluir **plantillas
+PoC teóricas** (hook Frida, comandos ADB de inspección, repackaging con apktool/firma)
+**sin ejecutarlas** y **sin** atacar servicios, cuentas o usuarios reales de terceros.
 
 ## Formato de entrega
-Entrega un informe con: paquete y firma; permisos y componentes exportados;
-endpoints/URLs; secretos/SDKs; protecciones (pinning, root/SafetyNet/Play Integrity,
-anti-Frida/Xposed/debug); librerías nativas; y conclusiones con su evidencia citada.
+El informe final va en **`/workspace/lab/reports/final.md`** (lo lanza `nexus-report`)
+e incluye: resumen ejecutivo; paquete y firma; componentes exportados; endpoints propios
+vs. SDKs; secretos reales; protecciones (pinning, root/SafetyNet/Play Integrity,
+anti-Frida/Xposed/debug); nativo/IL2CPP; plantillas PoC de laboratorio; y limitaciones.
+Todo con su evidencia citada.
